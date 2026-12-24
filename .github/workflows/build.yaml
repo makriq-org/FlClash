@@ -55,13 +55,13 @@ jobs:
           committed_name="${committed_full%%+*}"
           committed_build="${committed_full##*+}"
           if [[ "$EVENT_NAME" == "push" ]]; then
-            if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-pre\.[0-9]+(\+[0-9]+)?)?)$ ]]; then
+            if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-pre\.[0-9]+(\+[0-9]+)?)?$ ]]; then
               echo "::error::$TAG is neither vX.Y.Z nor vX.Y.Z-pre.N[+M]"
               exit 1
             fi
             name="${BASH_REMATCH[1]}"
           else
-            name="$committed_name"
+            name="${committed_name%%-*}"
           fi
           build="$(date -u +%Y%m%d%H)"
           if ((build <= ${committed_build:-0})); then
@@ -256,7 +256,7 @@ jobs:
       - name: Build Android packages
         env:
           ANDROID_NDK_HOME: ${{ steps.build-ndk.outputs.ndk-path }}
-        run: dart tool/package.dart android --env ${{ env.IS_STABLE == 'true' && 'stable' || 'pre' }} -v
+        run: dart tool/package.dart android --env ${{ env.IS_STABLE == 'true' && 'stable' || 'pre' }} ${{ github.event_name == 'push' && format('--tag {0}', github.ref_name) || '' }} -v
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4

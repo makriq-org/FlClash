@@ -7,7 +7,7 @@ Android-only fork of [FlClash](https://github.com/chen08209/FlClash) (`makriq-or
 - **Repository / updates:** `repository = 'makriq-org/FlClash'` in [lib/common/constant.dart](lib/common/constant.dart).
 - **Android `applicationId`:** `com.makriq.flclash` in [android/app/build.gradle.kts](android/app/build.gradle.kts).
 - **Kotlin package & MethodChannels:** intentionally kept as `com.follow.clash` (`namespace`, `Components.PACKAGE_NAME`, `constant.dart`'s `packageName`) so upstream syncs stay minimal and JNI/channel names match.
-- **Release line:** `1.0.0` (starting from `1.0.0-pre.1+2026122401` in [pubspec.yaml](pubspec.yaml)).
+- **Release line:** `1.0.0` (`version: 1.0.0+2026122401` in [pubspec.yaml](pubspec.yaml); prerelease suffixes like `-pre.1` live in the git tag `v1.0.0-pre.1`, matching upstream `tool/package.dart`).
 - **Submodules:** [.gitmodules](.gitmodules) uses HTTPS URLs for `concord` and `plugins/prism_ui` so CI can check them out without SSH keys.
 
 ## Fork-Specific Behavior
