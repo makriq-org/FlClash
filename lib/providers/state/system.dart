@@ -14,14 +14,21 @@ ConfigPatch updateParams(Ref ref) {
     appSettingProvider.select((state) => state.trafficStatistics),
   );
   final developerBuild = ref.watch(isDeveloperBuildProvider);
+  final vpnEnabled = ref.watch(
+    vpnSettingProvider.select((state) => state.enable),
+  );
   return ref.watch(
     patchClashConfigProvider.select(
       (state) => configPatchOf(
-        effectiveConfigOf(
-          state,
-          trafficStatistics: trafficStatistics,
-          tunAllowed: !tunDisabled,
-          developerBuild: developerBuild,
+        hardenAndroidClashConfig(
+          effectiveConfigOf(
+            state,
+            trafficStatistics: trafficStatistics,
+            tunAllowed: !tunDisabled,
+            developerBuild: developerBuild,
+          ),
+          isAndroid: system.isAndroid,
+          vpnEnabled: vpnEnabled,
         ),
         authentication: authentication.credentials,
         hostCredential: hostCredential,
@@ -260,6 +267,9 @@ HotKeyAction getHotKeyAction(Ref ref, HotAction hotAction) {
 SharedState sharedState(Ref ref) {
   ref.watch(loadedLocaleProvider);
   final developerBuild = ref.watch(isDeveloperBuildProvider);
+  final vpnEnabled = ref.watch(
+    vpnSettingProvider.select((state) => state.enable),
+  );
   final currentProfileName = ref.watch(
     currentProfileProvider.select((state) => state?.label ?? ''),
   );
@@ -285,7 +295,11 @@ SharedState sharedState(Ref ref) {
     externalController: ref.watch(
       patchClashConfigProvider.select(
         (config) => hostSettingsOf(
-          config,
+          hardenAndroidClashConfig(
+            config,
+            isAndroid: system.isAndroid,
+            vpnEnabled: vpnEnabled,
+          ),
           credential: '',
           developerBuild: developerBuild,
         ).externalController,
@@ -347,30 +361,92 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
   );
   final vpnSetting = ref.watch(vpnSettingProvider);
   final developerBuild = ref.watch(isDeveloperBuildProvider);
+  final profileInfo = ref.watch(
+    currentProfileProvider.select(
+      (profile) =>
+          profile == null ? null : (id: profile.id, type: profile.type),
+    ),
+  );
   final routeAddress = ref.watch(vpnRouteAddressProvider.future);
   final modules = ref.watch(mitmModuleNetworkProvider.future);
   final tun = clashConfig.tun;
-  return VpnOptions(
-    enable: vpnSetting.enable && !developerBuild,
-    // VpnService.setHttpProxy cannot carry credentials, so an authenticated
-    // mixed port is left to TUN instead of declared as the system proxy.
-    systemProxy:
-        vpnSetting.systemProxy &&
-        !networkSetting.authenticated &&
-        !developerBuild,
-    port: clashConfig.mixedPort,
-    ipv6: vpnSetting.ipv6,
-    dnsHijacking: vpnSetting.dnsHijacking,
-    inet4Address: vpnSetting.inet4Address,
-    inet6Address: vpnSetting.inet6Address,
-    accessControlProps: vpnSetting.accessControlProps,
-    allowBypass: vpnSetting.allowBypass,
-    bypassDomain:
-        (await modules).bypassDomain?.applyTo(networkSetting.bypassDomain) ??
-        networkSetting.bypassDomain,
-    routeAddress: await routeAddress,
-    mtu: tun.mtu,
-    congestionController: tun.congestionController,
+  var accessControlProps = vpnSetting.accessControlProps;
+  if (system.isAndroid &&
+      profileInfo != null &&
+      profileInfo.type != ProfileType.custom) {
+    try {
+      final profilePath = await appPath.getProfilePath('${profileInfo.id}');
+      final rawSplitConfig = await loadAndroidProfileSplitTunnelingConfig(
+        profilePath,
+        isAndroid: true,
+      );
+      if (rawSplitConfig.isNotEmpty) {
+        var installedPackageNames = const <String>[];
+        if (shouldRequestInstalledPackageAccessForAndroidProfile(
+          rawSplitConfig,
+          isAndroid: true,
+        )) {
+          try {
+            final packages = await app?.getPackages() ?? const <Package>[];
+            installedPackageNames = [
+              for (final pkg in packages) pkg.packageName,
+            ];
+          } catch (error) {
+            commonPrint.log(
+              'Failed to load installed packages for split tunneling: $error',
+              logLevel: LogLevel.warning,
+            );
+          }
+        }
+        final normalizedSplitConfig =
+            await normalizeAndroidProfileAccessControlConfig(
+              rawSplitConfig,
+              isAndroid: true,
+              profilesPath: await appPath.profilesPath,
+              profileId: profileInfo.id,
+              installedPackageNames: installedPackageNames,
+            );
+        final overrideAccessControl =
+            resolveAndroidProfileAccessControlOverride(
+              normalizedSplitConfig,
+              isAndroid: true,
+              installedPackageNames: installedPackageNames,
+            );
+        if (overrideAccessControl != null) {
+          accessControlProps = overrideAccessControl;
+        }
+      }
+    } catch (error) {
+      commonPrint.log(
+        'Failed to apply profile-driven Android split tunneling: $error',
+        logLevel: LogLevel.warning,
+      );
+    }
+  }
+  return hardenAndroidVpnOptions(
+    VpnOptions(
+      enable: vpnSetting.enable && !developerBuild,
+      // VpnService.setHttpProxy cannot carry credentials, so an authenticated
+      // mixed port is left to TUN instead of declared as the system proxy.
+      systemProxy:
+          vpnSetting.systemProxy &&
+          !networkSetting.authenticated &&
+          !developerBuild,
+      port: clashConfig.mixedPort,
+      ipv6: vpnSetting.ipv6,
+      dnsHijacking: vpnSetting.dnsHijacking,
+      inet4Address: vpnSetting.inet4Address,
+      inet6Address: vpnSetting.inet6Address,
+      accessControlProps: accessControlProps,
+      allowBypass: vpnSetting.allowBypass,
+      bypassDomain:
+          (await modules).bypassDomain?.applyTo(networkSetting.bypassDomain) ??
+          networkSetting.bypassDomain,
+      routeAddress: await routeAddress,
+      mtu: tun.mtu,
+      congestionController: tun.congestionController,
+    ),
+    isAndroid: system.isAndroid,
   );
 }
 

@@ -38,10 +38,18 @@ class FlClashHttpOverrides extends HttpOverrides {
     }
     final isStart = read(isStartProvider);
     final suspend = read(servicePausedProvider);
-    if (!isStart || suspend) return 'DIRECT';
+    final vpnEnabled = read(vpnSettingProvider.select((state) => state.enable));
     final mixedPort = read(
       patchClashConfigProvider.select((state) => state.mixedPort),
     );
+    if (!shouldUseLocalProxyForRequests(
+      isAndroid: system.isAndroid,
+      vpnEnabled: vpnEnabled,
+      isStart: isStart && !suspend,
+      port: mixedPort,
+    )) {
+      return 'DIRECT';
+    }
     final credential = read(hostCredentialProvider);
     final userInfo = credential.isNotEmpty ? '$credential@' : '';
     return 'PROXY ${userInfo}localhost:$mixedPort';

@@ -47,7 +47,8 @@ app.*.map.json
 .claude/worktrees/
 
 # Documentation (generated/planning artifacts)
-docs/
+docs/*
+!docs/releases/
 
 
 # Android Studio will place build artifacts here

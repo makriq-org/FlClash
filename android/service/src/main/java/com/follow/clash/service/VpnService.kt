@@ -12,7 +12,6 @@ import androidx.core.content.getSystemService
 import com.follow.clash.common.AccessControlMode
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.RunId
-import com.follow.clash.common.R as CommonR
 import com.follow.clash.core.Core
 import com.follow.clash.core.TunOptions
 import com.follow.clash.service.models.VpnOptions
@@ -20,6 +19,7 @@ import com.follow.clash.service.models.configureTun
 import com.follow.clash.service.models.tunMtu
 import com.follow.clash.service.modules.ServiceModules
 import java.net.InetSocketAddress
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import android.net.VpnService as SystemVpnService
 
@@ -101,32 +101,58 @@ class VpnService : SystemVpnService(), ManagedService, RunResources {
         revoked?.let(::notifyVpnRevoked)
     }
 
+    private fun withRandomizedTunnelAddresses(options: VpnOptions): VpnOptions {
+        val random = SecureRandom()
+        val inet4 = options.inet4Address?.takeUnless { it.isBlank() } ?: run {
+            val second = 16 + random.nextInt(16)
+            val third = random.nextInt(256)
+            val fourthBase = random.nextInt(64) * 4
+            "172.$second.$third.${fourthBase + 1}/30"
+        }
+        val inet6 = if (!options.ipv6) {
+            options.inet6Address
+        } else {
+            options.inet6Address?.takeUnless { it.isBlank() } ?: run {
+                val h1 = random.nextInt(0x10000)
+                val h2 = random.nextInt(0x10000)
+                val h3 = random.nextInt(0x10000)
+                val h4 = random.nextInt(0x10000)
+                "fd%02x:%04x:%04x:%04x::1/126".format(h1 and 0xff, h2, h3, h4)
+            }
+        }
+        return options.copy(
+            inet4Address = inet4,
+            inet6Address = inet6,
+        )
+    }
+
     override fun openTunnel(options: VpnOptions): Tunnel {
+        val effectiveOptions = withRandomizedTunnelAddresses(options)
         val builder = Builder()
-        val tun = options.configureTun(
+        val tun = effectiveOptions.configureTun(
             addAddress = { ip, prefix -> builder.addAddress(ip, prefix) },
             addRoute = { ip, prefix -> builder.addRoute(ip, prefix) },
             addDns = { builder.addDnsServer(it) },
             onIpv6Failure = { GlobalState.log("IPv6 VPN address rejected, disabling IPv6: $it") },
         )
         val fd = with(builder) {
-            setMtu(options.tunMtu)
-            configureAccessControl(options)
-            setSession(getString(CommonR.string.app_name))
+            setMtu(effectiveOptions.tunMtu)
+            configureAccessControl(effectiveOptions)
+            setSession("VPN")
             setBlocking(false)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 setMetered(false)
             }
-            if (options.allowBypass) {
+            if (effectiveOptions.allowBypass) {
                 allowBypass()
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && options.systemProxy) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && effectiveOptions.systemProxy) {
                 GlobalState.log("Enable VPN HTTP proxy")
                 setHttpProxy(
                     ProxyInfo.buildDirectProxy(
                         LOCAL_HOST,
-                        options.port,
-                        options.bypassDomain,
+                        effectiveOptions.port,
+                        effectiveOptions.bypassDomain,
                     ),
                 )
             }
@@ -141,10 +167,10 @@ class VpnService : SystemVpnService(), ManagedService, RunResources {
                     resolveUid = this@VpnService::resolveUid,
                     resolvePackage = this@VpnService::resolvePackage,
                     options = TunOptions(
-                        mtu = options.tunMtu,
+                        mtu = effectiveOptions.tunMtu,
                         address = tun.address,
                         dns = tun.dns,
-                        congestionController = options.congestionController,
+                        congestionController = effectiveOptions.congestionController,
                     ),
                 )
             }

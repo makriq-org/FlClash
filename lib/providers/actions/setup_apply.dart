@@ -106,11 +106,15 @@ class SetupConfigApplier {
   PatchClashConfig effectivePatchConfig(
     PatchClashConfig config,
     DesktopCoreSession? session,
-  ) => effectiveConfigOf(
-    config,
-    trafficStatistics: _ref.read(appSettingProvider).trafficStatistics,
-    tunAllowed: _admitsTun(session),
-    developerBuild: _ref.read(isDeveloperBuildProvider),
+  ) => hardenAndroidClashConfig(
+    effectiveConfigOf(
+      config,
+      trafficStatistics: _ref.read(appSettingProvider).trafficStatistics,
+      tunAllowed: _admitsTun(session),
+      developerBuild: _ref.read(isDeveloperBuildProvider),
+    ),
+    isAndroid: system.isAndroid,
+    vpnEnabled: _ref.read(vpnSettingProvider).enable,
   );
 
   ConfigInputs _effectiveInputs(DesktopCoreSession? session) {
@@ -414,7 +418,11 @@ class SetupConfigApplier {
             _Unbuilt() => const TailscaleInbound(),
           };
           host = hostSettingsOf(
-            _ref.read(patchClashConfigProvider),
+            hardenAndroidClashConfig(
+              _ref.read(patchClashConfigProvider),
+              isAndroid: system.isAndroid,
+              vpnEnabled: _ref.read(vpnSettingProvider).enable,
+            ),
             credential: _ref.read(hostCredentialProvider),
             developerBuild: _ref.read(isDeveloperBuildProvider),
           );

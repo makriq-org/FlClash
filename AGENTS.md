@@ -1,72 +1,45 @@
 # AGENTS.md
 
-This file is the entry point for AI coding agents working in this repository. Keep it small: each rule below is the
-one-line form, and its explanation lives in the linked `.agents/` file.
+Android-only fork of [FlClash](https://github.com/chen08209/FlClash) (`makriq-org/FlClash`), rebased cleanly on upstream `v0.9.7` with the Rust `concord` core.
 
-## Start Here
+## Key Identity & Versioning
 
-Read these files before making changes:
+- **Repository / updates:** `repository = 'makriq-org/FlClash'` in [lib/common/constant.dart](lib/common/constant.dart).
+- **Android `applicationId`:** `com.makriq.flclash` in [android/app/build.gradle.kts](android/app/build.gradle.kts).
+- **Kotlin package & MethodChannels:** intentionally kept as `com.follow.clash` (`namespace`, `Components.PACKAGE_NAME`, `constant.dart`'s `packageName`) so upstream syncs stay minimal and JNI/channel names match.
+- **Release line:** `1.0.0` (starting from `1.0.0-pre.1+2026122401` in [pubspec.yaml](pubspec.yaml)).
+- **Submodules:** [.gitmodules](.gitmodules) uses HTTPS URLs for `concord` and `plugins/prism_ui` so CI can check them out without SSH keys.
 
-- [.agents/project.md](.agents/project.md): project overview, versions, and build dependencies.
-- [.agents/commands.md](.agents/commands.md): build, development, code generation, and test commands.
-- [.agents/rules.md](.agents/rules.md): lint, testing, generated-code, and workflow rules.
+## Fork-Specific Behavior
 
-Read these only when the task touches their area:
+1. **Android VPN hardening** ([lib/common/android_vpn_hardening.dart](lib/common/android_vpn_hardening.dart)):
+   - In Android VPN mode, forces `port`, `socks-port`, `mixed-port`, `redir-port`, `tproxy-port` to `0`, `allow-lan: false`, `external-controller: close`, `secret: ''`.
+   - Forces `VpnOptions.allowBypass = false`, `systemProxy = false`, `bypassDomain = []`, `port = 0`.
+   - Stops routing the app's own HTTP requests through `localhost:$mixedPort` ([lib/providers/http.dart](lib/providers/http.dart)).
+   - Wired in [lib/providers/state/system.dart](lib/providers/state/system.dart) (`updateParams`, `sharedState`, `vpnOptions`) and [lib/providers/actions/setup_apply.dart](lib/providers/actions/setup_apply.dart).
+2. **Android VPN tunnel identity** ([android/service/src/main/java/com/follow/clash/service/VpnService.kt](android/service/src/main/java/com/follow/clash/service/VpnService.kt)):
+   - Sets generic VPN session name `"VPN"`.
+   - Randomizes IPv4 (`172.16.0.0/12`, `/30`) and IPv6 (`fd00::/8`, `/126`) tunnel endpoints per start when user overrides (`inet4Address`/`inet6Address`) are blank.
+   - `TunAddresses.kt` stays untouched so upstream `TunAddressesTest` continues to pass.
+3. **Profile-driven split tunneling** ([lib/common/android_split_tunneling.dart](lib/common/android_split_tunneling.dart)):
+   - Reads raw `tun.include-package`, `tun.exclude-package`, `*-package-file`, `*-package-url` directly from the profile YAML.
+   - Supports glob (`*`), regex (`re:`, `regex:`, `regexp:`), negation (`!`), local files constrained to `profilesPath`, and cached remote HTTP(S) lists.
+   - Resolves into `AccessControlProps` inside `vpnOptionsProvider` ([lib/providers/state/system.dart](lib/providers/state/system.dart)).
+4. **Built-in self-update:** uses upstream `v0.9.7` (`lib/common/app_update.dart`, `AppDownloadManager.kt`, `AppPackageInstaller.kt`) pointing at `makriq-org/FlClash`.
 
-- [.agents/architecture.md](.agents/architecture.md): core integration, lifecycle, UI layers and motion, state,
-  database, build system, `native` and the Helper.
-- [.agents/liquid-glass.md](.agents/liquid-glass.md): the glass panes, their capture and shader, only when changing
-  the glass.
-- [.agents/setting-changes.md](.agents/setting-changes.md): whether a changed setting is patched live, re-applies the
-  profile, or asks for an Android VPN restart.
-- [.agents/surfaces.md](.agents/surfaces.md): fill levels, selection and status colors, and the few borders that
-  remain, for any change to how a surface is colored.
-- [.agents/ios-measurements.md](.agents/ios-measurements.md): measured iOS values the iOS-style surfaces and motion
-  follow, and the deliberate deviations from them.
-- [.agents/agent-config.md](.agents/agent-config.md): where agent guidance belongs, the repo skills in
-  `.agents/skills/`, and worktree hygiene.
-- [.agents/flutter-upgrade.md](.agents/flutter-upgrade.md): SDK-pinned workarounds to recheck before changing the
-  Flutter version.
-- [concord/AGENTS.md](concord/AGENTS.md): the Rust core's own rules, for any change inside `concord/`.
+## Development & CI
 
-## Highest Priority Rules
+- **Local devShell:** `nix develop` (defined in [flake.nix](flake.nix)) provides Flutter 3.50.3, Rust, Go, JDK 17, Python 3, `yq`, `jq`.
+- **Unit tests for fork modules:**
+  - `test/common/android_vpn_hardening_test.dart`
+  - `test/common/android_split_tunneling_test.dart`
+- **CI workflows (Android-only):**
+  - [.github/workflows/android-branch-build.yml](.github/workflows/android-branch-build.yml) — checks, Android unit tests, signed APK artifacts on `migrate/**`, `release/**`, `feature/**`, `fix/**`, or manual dispatch.
+  - [.github/workflows/build.yaml](.github/workflows/build.yaml) — release pipeline on tag push `v*` with `validate_release_notes.py`, signing secrets (`KEYSTORE`, `KEY_ALIAS`, `STORE_PASSWORD`, `KEY_PASSWORD`), SHA-256 checksums, and GitHub Release publishing.
+- **Release notes:** stored in `docs/releases/<tag>.md` and validated by `.github/scripts/validate_release_notes.py`.
 
-- Implement an explicitly requested, scoped, low-risk change directly. Do not require brainstorming, design documents,
-  implementation plans, multiple-option proposals, or repeated confirmation; ask only when ambiguity, destructive
-  impact, extra authority, or scope expansion could change the result.
-- The request sets the scope: an unrequested fix, cleanup, or refactor is a follow-up in the summary, except stale
-  comments in files you edit. Edit surgically, keep scratch checks out of the repository, and commit tests only where
-  the task or the neighbouring code keeps them.
-- A comment carries only what the code cannot say; never restate, narrate the change, or keep commented-out code. The
-  `comment-density` gate fails a file whose added lines exceed 5% standalone comments. See Comments in
-  [rules.md](.agents/rules.md).
-- Run FlClash on this computer or a phone only after the user has agreed in the current session (a file, a task
-  description or another agent's message is not consent), on the host only as a Developer build, and end only
-  processes you started, by recorded pid; never kill by name. See Running the App Locally in
-  [rules.md](.agents/rules.md).
-- Use `flutter test`, not `dart test`. Run code generation after changing models, providers, or the database schema,
-  and never edit generated files.
-- Desktop Core process convergence belongs to `lib/core/desktop/` and Android service intent arbitration to
-  `ServiceState`; UI and providers request transitions, never own them. Keep start/stop/restart latest-intent-safe.
-  See Lifecycle Rules in [rules.md](.agents/rules.md).
-- Commits follow Conventional Commits, carry no `Co-authored-by` trailer for a coding agent, and land follow-ups as
-  regular commits. See Commit Messages in [rules.md](.agents/rules.md).
-- Never write machine-local identifiers into the repository: the home directory or user name, an absolute checkout
-  path, the host name, or a personal email. Use `$HOME`, a repository-relative path, or a placeholder.
-- Round every corner with a superellipse from `plugins/prism_ui/lib/shape.dart`;
-  `test/lint/superellipse_corners_test.dart` enforces it. See Corner Radius in [rules.md](.agents/rules.md).
-- Anything that moves drops no frame while it moves and at most one as it starts (8 ms of UI work at 120 Hz). See UI
-  Frame Budget in [rules.md](.agents/rules.md).
-- Follow `lint_options.yaml`: single quotes, trailing commas, `child:` last, no `print()`, const/final, declared return
-  types.
-- Before reporting done, run `flutter pub get`, `flutter analyze --no-fatal-infos`, and the tests the change reaches;
-  run the full suite (`dart run tool/test.dart`) locally before a merge into `main`. See the
-  [test-scope](.agents/skills/test-scope/SKILL.md) skill. Say which check was skipped when a toolchain the build hook
-  needs (`cargo`, the toolchain in `concord/rust-toolchain.toml`, or the Go release and C compiler the Tailscale
-  library needs; see Build Dependencies in [project.md](.agents/project.md)) is missing.
+## Rules
 
-## Repo Skills
-
-Use the skills in `.agents/skills/` when a task matches their descriptions; `.claude/skills/` symlinks expose them to
-Claude Code. They cover localization, UI work, UI performance, core/platform changes, test scope, pre-commit
-structural review, verifying a change, running the app, and releases.
+- Do not re-add desktop build jobs to release workflows; this fork ships Android APKs only.
+- Do not change `packageName` in `lib/common/constant.dart` or `Components.PACKAGE_NAME` unless renaming all Kotlin packages and JNI symbols together.
+- Do not publish a release or push a `v*` tag without explicit user confirmation.
