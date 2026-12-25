@@ -12,7 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-class TileService : android.service.quicksettings.TileService() {
+open class TileService : android.service.quicksettings.TileService() {
     private var scope: CoroutineScope? = null
 
     override fun onStartListening() {

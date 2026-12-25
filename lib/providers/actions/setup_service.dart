@@ -137,6 +137,33 @@ final class AndroidRun {
         !_ref.read(suspendProvider);
   }
 
+  Future<void> _prepareProfileAccess(bool Function() current) async {
+    if (_ref.read(androidVpnModeProvider) &&
+        !_ref.read(isDeveloperBuildProvider)) {
+      final profile = await _ref.read(androidSplitProfileProvider.future);
+      if (!current()) return;
+      if (profile != null) {
+        final action = _ref.read(systemActionProvider.notifier);
+        final granted = await ensureAndroidPackageAccess(
+          needsPackages: profile.needsPackages,
+          granted: action.isInstalledAppsPermissionGranted,
+          requestAccess: action.requestInstalledAppsPermission,
+          current: current,
+        );
+        if (!current()) return;
+        if (!granted) {
+          throw StateError(
+            currentAppLocalizations.installedAppsPermissionDeniedMessage,
+          );
+        }
+        _ref.invalidate(profileAccessProvider);
+        if (await _ref.read(profileAccessProvider.future) == null) {
+          throw StateError(currentAppLocalizations.profileAccessUnavailable);
+        }
+      }
+    }
+  }
+
   Future<void> send(
     RunRequest run, {
     bool policy = false,
@@ -188,6 +215,8 @@ final class AndroidRun {
     try {
       final SharedState state;
       try {
+        await _prepareProfileAccess(current);
+        if (!current() || _runs.observedStop(run)) return;
         await _ref.read(vpnOptionsProvider.future);
         if (!current() || _runs.observedStop(run)) return;
         state = _ref.read(sharedStateProvider);

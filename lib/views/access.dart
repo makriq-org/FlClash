@@ -82,6 +82,7 @@ class _AccessViewState extends ConsumerState<AccessView>
       }
       return;
     }
+    ref.invalidate(profileAccessProvider);
     await globalState.loadingRun(_loadPackages, tag: LoadingTag.access);
   }
 
@@ -365,6 +366,25 @@ class _AccessViewState extends ConsumerState<AccessView>
 
   @override
   Widget build(BuildContext context) {
+    final profile = ref.watch(androidVpnModeProvider)
+        ? ref.watch(androidSplitProfileProvider)
+        : null;
+    if (profile != null && (profile.isLoading || profile.value != null)) {
+      final l = context.appLocalizations;
+      return Scaffold(
+        title: l.appAccessControl,
+        isLoading: profile.isLoading,
+        body:
+            profile.value?.needsPackages == true &&
+                !_installedAppsPermissionGranted
+            ? _buildInstalledAppsPermissionStatus()
+            : NullStatus(
+                label: l.appAccessControl,
+                description: l.profileAccessManaged,
+                illustration: NullStatusIllustration.apps,
+              ),
+      );
+    }
     final isLoading = ref.watch(loadingProvider(LoadingTag.access));
     final query = SearchQuery(ref.watch(queryProvider(QueryTag.access)));
     final packages = ref.watch(packagesProvider);

@@ -14,6 +14,7 @@ import com.follow.clash.service.ManagedService
 import com.follow.clash.service.NetworkObserver
 import com.follow.clash.service.ProxyService
 import com.follow.clash.service.VpnService
+import com.makriq.flclash.service.VpnService as VpnComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -46,14 +47,14 @@ object ServiceController {
 private fun createAndroidServiceSystem(): ServiceSystem = object : ServiceSystem {
     override suspend fun bind(mode: ServiceMode, onLost: (String) -> Unit): ServiceBinding {
         val intent = when (mode) {
-            ServiceMode.VPN -> VpnService::class.intent
+            ServiceMode.VPN -> VpnComponent::class.intent
             ServiceMode.PROXY -> ProxyService::class.intent
         }
         return ManagedServiceBinding(intent, onLost).also { it.bind() }
     }
 
     override fun stopServices() {
-        listOf(VpnService::class.intent, ProxyService::class.intent).forEach { intent ->
+        listOf(VpnComponent::class.intent, ProxyService::class.intent).forEach { intent ->
             runCatching { GlobalState.application.stopService(intent) }
                 .onFailure { error ->
                     GlobalState.log("Unable to stop ${intent.component?.className}: $error")

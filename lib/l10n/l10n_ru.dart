@@ -476,6 +476,14 @@ class AppLocalizationsRu extends AppLocalizations {
   String get cancelSelectAll => 'Снять выделение';
 
   @override
+  String get profileAccessManaged =>
+      'Списком приложений управляет активный профиль. Измените правила в разделе tun профиля.';
+
+  @override
+  String get profileAccessUnavailable =>
+      'Не удалось применить правила профиля. Проверьте доступ к списку приложений и совпадения с установленными приложениями.';
+
+  @override
   String get appAccessControl => 'Контроль доступа приложений';
 
   @override

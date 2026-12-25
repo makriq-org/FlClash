@@ -23,7 +23,7 @@ import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import android.net.VpnService as SystemVpnService
 
-class VpnService : SystemVpnService(), ManagedService, RunResources {
+open class VpnService : SystemVpnService(), ManagedService, RunResources {
     private val modules = ServiceModules(this)
     private val runs = ManagedRuns(this)
     private val binder = LocalBinder()

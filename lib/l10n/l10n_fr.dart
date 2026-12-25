@@ -478,6 +478,14 @@ class AppLocalizationsFr extends AppLocalizations {
   String get cancelSelectAll => 'Tout désélectionner';
 
   @override
+  String get profileAccessManaged =>
+      'Le profil actif contrôle les applications. Modifiez les règles dans sa section tun.';
+
+  @override
+  String get profileAccessUnavailable =>
+      'Règles inapplicables. Vérifiez la permission et les applications installées correspondantes.';
+
+  @override
   String get appAccessControl => 'Contrôle d’accès des apps';
 
   @override

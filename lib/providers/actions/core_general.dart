@@ -13,9 +13,10 @@ class CoreGeneralAction extends _$CoreGeneralAction {
       setup.changeMode(mode);
     }
     final mixedPort = general.mixedPort;
-    final refusedPort = !isUsableMixedPort(mixedPort);
+    final hardened = ref.read(androidVpnModeProvider);
+    final refusedPort = !hardened && !isUsableMixedPort(mixedPort);
     final keptPort = ref.read(patchClashConfigProvider).mixedPort;
-    if (!refusedPort && mixedPort != keptPort) {
+    if (!hardened && !refusedPort && mixedPort != keptPort) {
       commonPrint.log('mixed-port $keptPort -> $mixedPort from the Core');
     }
     final lookupForced = ref.read(appSettingProvider).trafficStatistics;
@@ -24,8 +25,8 @@ class CoreGeneralAction extends _$CoreGeneralAction {
       return state.copyWith(
         logLevel:
             LogLevel.values.asNameMap()[general.logLevel] ?? state.logLevel,
-        allowLan: general.allowLan,
-        mixedPort: refusedPort ? state.mixedPort : mixedPort,
+        allowLan: hardened ? state.allowLan : general.allowLan,
+        mixedPort: hardened || refusedPort ? state.mixedPort : mixedPort,
         // The Core echoes the forced mode, which is not the user's pick.
         findProcessMode: lookupForced
             ? state.findProcessMode

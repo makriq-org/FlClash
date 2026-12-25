@@ -147,6 +147,8 @@
   "whitelistMode": "白名单模式",
   "selectAll": "全选",
   "cancelSelectAll": "取消全选",
+  "profileAccessManaged": "当前配置管理应用访问权限。请在配置的 tun 部分修改规则。",
+  "profileAccessUnavailable": "无法应用配置规则。请检查应用列表权限和匹配的已安装应用。",
   "appAccessControl": "应用访问控制",
   "accessControlAllowDesc": "只允许选中应用进入VPN",
   "accessControlNotAllowDesc": "选中应用将会被排除在VPN之外",

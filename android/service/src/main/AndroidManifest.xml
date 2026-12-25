@@ -5,7 +5,7 @@
 
     <application>
         <service
-            android:name=".VpnService"
+            android:name="com.makriq.flclash.service.VpnService"
             android:exported="false"
             android:foregroundServiceType="specialUse"
             android:permission="android.permission.BIND_VPN_SERVICE">

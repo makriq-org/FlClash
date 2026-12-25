@@ -10,6 +10,8 @@ Android-only форк [FlClash](https://github.com/chen08209/FlClash) на ба�
 - **Profile-driven split tunneling:** поддержка `tun.include-package`, `tun.exclude-package`, `include/exclude-package-file` и `include/exclude-package-url` (inline, файлы внутри `profiles/`, кэшируемые HTTP(S)-списки, glob `*`, regex `re:`/`regex:`/`regexp:`, исключения `!`).
 - **Android-only CI:** сборка, подпись, тесты и публикация релизов настроены только для Android (`.github/workflows/build.yaml` и `.github/workflows/android-branch-build.yml`).
 
+[Правила для приложений](docs/android-profile-split-tunneling.md) задаются в профиле. Если для них нужен доступ к списку приложений, FlClash запросит его при запуске VPN.
+
 ## Локальная разработка (Nix)
 
 ```bash

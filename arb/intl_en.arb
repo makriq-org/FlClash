@@ -147,6 +147,8 @@
   "whitelistMode": "Whitelist mode",
   "selectAll": "Select all",
   "cancelSelectAll": "Deselect all",
+  "profileAccessManaged": "The active profile controls app access. Edit the rules in its tun section.",
+  "profileAccessUnavailable": "Cannot apply profile rules. Check app list permission and matching installed apps.",
   "appAccessControl": "App access control",
   "accessControlAllowDesc": "Only selected apps go through the VPN",
   "accessControlNotAllowDesc": "Selected apps are excluded from the VPN",

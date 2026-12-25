@@ -466,6 +466,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cancelSelectAll => 'すべて選択解除';
 
   @override
+  String get profileAccessManaged => 'アプリのアクセスは現在のプロファイルの tun セクションで設定します。';
+
+  @override
+  String get profileAccessUnavailable =>
+      'ルールを適用できません。アプリ一覧の権限と一致するアプリを確認してください。';
+
+  @override
   String get appAccessControl => 'アプリアクセス制御';
 
   @override

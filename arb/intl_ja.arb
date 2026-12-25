@@ -147,6 +147,8 @@
   "whitelistMode": "ホワイトリストモード",
   "selectAll": "すべて選択",
   "cancelSelectAll": "すべて選択解除",
+  "profileAccessManaged": "アプリのアクセスは現在のプロファイルの tun セクションで設定します。",
+  "profileAccessUnavailable": "ルールを適用できません。アプリ一覧の権限と一致するアプリを確認してください。",
   "appAccessControl": "アプリアクセス制御",
   "accessControlAllowDesc": "選択したアプリのみVPNを経由します",
   "accessControlNotAllowDesc": "選択したアプリはVPNから除外されます",

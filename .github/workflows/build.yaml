@@ -92,6 +92,7 @@ jobs:
       - name: Check format
         run: |
           dart format --output=none --set-exit-if-changed \
+            lib/common/android_package_lists.dart \
             lib/common/android_split_tunneling.dart \
             lib/common/android_vpn_hardening.dart \
             lib/common/common.dart \
@@ -110,11 +111,14 @@ jobs:
         run: |
           yq -i '.hooks.user_defines.setup.build_assets = false | .hooks.user_defines.native.build_assets = false' pubspec.yaml
 
-      - name: Run Android hardening and split tunneling tests
+      - name: Run Android, profile and update regression tests
         run: |
-          flutter test \
-            test/common/android_vpn_hardening_test.dart \
-            test/common/android_split_tunneling_test.dart
+          flutter test test/common/android_*_test.dart \
+            test/common/recipe_test.dart test/common/app_update_test.dart \
+            test/providers/android_vpn_test.dart test/views/android_profile_access_test.dart \
+            test/common/release_asset_test.dart test/providers/state_derived_test.dart \
+            test/l10n test/lint/dynamic_message_key_test.dart
+          flutter test test/providers/setup_action_test.dart --plain-name 'a general change the Core reports'
 
   android-tests:
     name: Android unit tests
@@ -211,8 +215,8 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ] || [ -z "$SIGNING_KEY_ALIAS" ] || [ -z "$SIGNING_STORE_PASSWORD" ] || [ -z "$SIGNING_KEY_PASSWORD" ]; then
-            if [ "${{ env.IS_STABLE }}" = "true" ] && [ "${{ github.event_name }}" = "push" ]; then
-              echo "::error::Stable Android releases must be signed with fork release keys."
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::All tagged Android releases must be signed with fork release keys."
               exit 1
             fi
             echo "Signing secrets not configured; falling back to debug signing."
@@ -293,11 +297,19 @@ jobs:
             --output release.md \
             --summary-output release_summary.txt
 
-      - name: Generate SHA-256 checksums
+      - name: Provide Android ABI names for the v0.9.25 updater
+        working-directory: dist
         run: |
-          cd ./dist
-          find . -type f -not -name '*.sha256' -print0 | while IFS= read -r -d '' file; do
-            sha256sum "$file" > "${file}.sha256"
+          set -euo pipefail
+          sums=(FlClash-*-SHA256SUMS)
+          [[ ${#sums[@]} == 1 ]]
+          sha256sum --check "${sums[0]}"
+          for pair in arm64:arm64-v8a armv7:armeabi-v7a amd64:x86_64; do
+            apk=(FlClash-*-android-"${pair%:*}".apk)
+            [[ ${#apk[@]} == 1 ]]
+            legacy="${apk[0]%-android-*}-android-${pair#*:}.apk"
+            cp "${apk[0]}" "$legacy"
+            sha256sum "$legacy" | tee "$legacy.sha256" >> "${sums[0]}"
           done
 
       - name: Publish release
@@ -305,5 +317,9 @@ jobs:
         with:
           name: FlClash ${{ github.ref_name }}
           prerelease: ${{ env.IS_STABLE != 'true' }}
-          files: ./dist/*
+          fail_on_unmatched_files: true
+          files: |
+            ./dist/*.apk
+            ./dist/*.apk.sha256
+            ./dist/*-SHA256SUMS
           body_path: ./release.md

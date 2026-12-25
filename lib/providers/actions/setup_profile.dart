@@ -80,6 +80,7 @@ class SetupProfileBuilder {
           ),
         ),
       ),
+      allowInbounds: !_ref.read(androidVpnModeProvider),
       hostEffects: !_ref.read(isDeveloperBuildProvider),
     );
   }

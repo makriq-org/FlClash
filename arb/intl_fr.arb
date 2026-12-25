@@ -147,6 +147,8 @@
   "whitelistMode": "Mode liste blanche",
   "selectAll": "Tout sélectionner",
   "cancelSelectAll": "Tout désélectionner",
+  "profileAccessManaged": "Le profil actif contrôle les applications. Modifiez les règles dans sa section tun.",
+  "profileAccessUnavailable": "Règles inapplicables. Vérifiez la permission et les applications installées correspondantes.",
   "appAccessControl": "Contrôle d’accès des apps",
   "accessControlAllowDesc": "Seules les apps sélectionnées passent par le VPN",
   "accessControlNotAllowDesc": "Les apps sélectionnées sont exclues du VPN",

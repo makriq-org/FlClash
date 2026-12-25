@@ -147,6 +147,8 @@
   "whitelistMode": "화이트리스트 모드",
   "selectAll": "모두 선택",
   "cancelSelectAll": "모두 선택 해제",
+  "profileAccessManaged": "활성 프로필의 tun 섹션에서 앱 접근 규칙을 변경하세요.",
+  "profileAccessUnavailable": "규칙을 적용할 수 없습니다. 앱 목록 권한과 일치하는 앱을 확인하세요.",
   "appAccessControl": "앱 접근 제어",
   "accessControlAllowDesc": "선택한 앱만 VPN을 거칩니다",
   "accessControlNotAllowDesc": "선택한 앱은 VPN에서 제외됩니다",

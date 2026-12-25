@@ -2,6 +2,7 @@ name: android-branch-build
 
 on:
   workflow_dispatch:
+  pull_request:
   push:
     branches:
       - 'migrate/**'
@@ -50,6 +51,7 @@ jobs:
       - name: Check format
         run: |
           dart format --output=none --set-exit-if-changed \
+            lib/common/android_package_lists.dart \
             lib/common/android_split_tunneling.dart \
             lib/common/android_vpn_hardening.dart \
             lib/common/common.dart \
@@ -68,11 +70,14 @@ jobs:
         run: |
           yq -i '.hooks.user_defines.setup.build_assets = false | .hooks.user_defines.native.build_assets = false' pubspec.yaml
 
-      - name: Run Android hardening and split tunneling tests
+      - name: Run Android, profile and update regression tests
         run: |
-          flutter test \
-            test/common/android_vpn_hardening_test.dart \
-            test/common/android_split_tunneling_test.dart
+          flutter test test/common/android_*_test.dart \
+            test/common/recipe_test.dart test/common/app_update_test.dart \
+            test/providers/android_vpn_test.dart test/views/android_profile_access_test.dart \
+            test/common/release_asset_test.dart test/providers/state_derived_test.dart \
+            test/l10n test/lint/dynamic_message_key_test.dart
+          flutter test test/providers/setup_action_test.dart --plain-name 'a general change the Core reports'
 
   android-tests:
     name: Android unit tests
@@ -143,6 +148,7 @@ jobs:
             -x :app:compileFlutterBuildDebug -x :app:copyFlutterAssetsDebug
 
   build:
+    if: github.event_name != 'pull_request'
     name: Build Android APKs
     needs: [dart, android-tests]
     runs-on: ubuntu-latest

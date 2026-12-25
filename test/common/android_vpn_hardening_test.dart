@@ -1,9 +1,28 @@
+import 'package:fl_clash/common/recipe.dart';
 import 'package:fl_clash/common/android_vpn_hardening.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'Android VPN suppresses trusted listeners without changing the source',
+    () {
+      const recipe = Recipe(source: 'local.yaml');
+      final applied = recipe.withPatch(
+        [],
+        hostEffects: true,
+        allowInbounds: false,
+      );
+      expect(applied.toJson()['source'], {
+        'path': 'local.yaml',
+        'inbounds': false,
+      });
+      expect(recipe.inbounds, isTrue);
+      expect(applied.withPatch([], hostEffects: true).inbounds, isFalse);
+    },
+  );
+
   group('hardenAndroidClashConfig', () {
     test('closes local proxy listeners and controller on Android VPN', () {
       const config = PatchClashConfig(

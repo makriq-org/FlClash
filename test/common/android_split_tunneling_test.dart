@@ -5,6 +5,46 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('requests missing permission only for an active scan', () async {
+    var requests = 0;
+    Future<bool> check(bool needs, bool granted, bool current) =>
+        ensureAndroidPackageAccess(
+          needsPackages: needs,
+          granted: () async => granted,
+          requestAccess: () async {
+            requests++;
+            return false;
+          },
+          current: () => current,
+        );
+    expect(await check(false, false, true), isTrue);
+    expect(await check(true, true, true), isTrue);
+    expect(await check(true, false, false), isFalse);
+    expect(requests, 0);
+    expect(await check(true, false, true), isFalse);
+    expect(requests, 1);
+  });
+
+  test('uses the cached package list without a network request', () async {
+    final dir = await Directory.systemTemp.createTemp('flclash-cache-');
+    addTearDown(() => dir.delete(recursive: true));
+    await File('${dir.path}/apps.txt').writeAsString('com.example.*');
+    final normalized = await normalizeAndroidProfileAccessControlConfig(
+      {
+        'tun': {
+          'exclude-package-url': {
+            'url': 'https://example.invalid/apps',
+            'path': 'apps.txt',
+          },
+        },
+      },
+      isAndroid: true,
+      profilesPath: dir.path,
+      installedPackageNames: ['com.example.browser'],
+    );
+    expect(normalized['tun']['exclude-package'], ['com.example.browser']);
+  });
+
   test('expands include-package-file relative to profiles path', () async {
     final profilesDir = await Directory.systemTemp.createTemp(
       'flclash-include-file-',

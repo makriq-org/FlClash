@@ -81,12 +81,24 @@ ConfigInputs configInputs(Ref ref) {
   );
 }
 
+final androidVpnModeProvider = Provider.autoDispose(
+  (ref) => shouldApplyAndroidVpnHardening(
+    isAndroid: system.isAndroid,
+    vpnEnabled: ref.watch(vpnSettingProvider.select((s) => s.enable)),
+  ),
+);
+
 @riverpod
 ConfigInputs setupPatch(Ref ref) {
+  final vpnEnabled = ref.watch(androidVpnModeProvider);
   return ref.watch(
     configInputsProvider.select(
       (inputs) => inputs.copyWith(
-        patchConfig: inputs.patchConfig.setupOnly,
+        patchConfig: hardenAndroidClashConfig(
+          inputs.patchConfig.setupOnly,
+          isAndroid: system.isAndroid,
+          vpnEnabled: vpnEnabled,
+        ),
         authentication: defaultAuthenticationProps,
         // Android's VPN service takes it on its next start instead.
         bypassPrivateRoute: system.isDesktop && inputs.bypassPrivateRoute,
@@ -344,6 +356,70 @@ Future<List<String>> vpnRouteAddress(Ref ref) async {
       );
 }
 
+final androidSplitProfileProvider = FutureProvider.autoDispose((ref) async {
+  if (!ref.watch(androidVpnModeProvider)) return null;
+  final profile = ref.watch(
+    currentProfileProvider.select(
+      (p) => p == null
+          ? null
+          : (id: p.id, type: p.type, updated: p.lastUpdateDate),
+    ),
+  );
+  if (profile == null || profile.type == ProfileType.custom) return null;
+  final raw = await loadAndroidProfileSplitTunnelingConfig(
+    await appPath.getProfilePath('${profile.id}'),
+    isAndroid: true,
+  );
+  if (raw.isEmpty) return null;
+  final tun = raw['tun'] as Map;
+  if (!androidSplitTunnelingTunKeys.any(
+    (key) => switch (tun[key]) {
+      null => false,
+      String s => s.trim().isNotEmpty,
+      List l => l.isNotEmpty,
+      _ => true,
+    },
+  )) {
+    return null;
+  }
+  return (
+    id: profile.id,
+    raw: raw,
+    needsPackages: shouldRequestInstalledPackageAccessForAndroidProfile(
+      raw,
+      isAndroid: true,
+    ),
+  );
+}, retry: _noRetry);
+
+// Core initialization also reads VPN options. Only an explicit start can
+// present the system permission dialog (see AndroidRun).
+final profileAccessProvider = FutureProvider.autoDispose<AccessControlProps?>((
+  ref,
+) async {
+  final profile = await ref.watch(androidSplitProfileProvider.future);
+  if (profile == null) return null;
+  final names = <String>[];
+  if (profile.needsPackages) {
+    if (await app?.isInstalledAppsPermissionGranted() != true) return null;
+    final packages = await app?.getPackages() ?? const <Package>[];
+    names.addAll(packages.map((pkg) => pkg.packageName));
+    if (names.isEmpty) return null;
+  }
+  final normalized = await normalizeAndroidProfileAccessControlConfig(
+    profile.raw,
+    isAndroid: true,
+    profilesPath: await appPath.profilesPath,
+    profileId: profile.id,
+    installedPackageNames: names,
+  );
+  return resolveAndroidProfileAccessControlOverride(
+    normalized,
+    isAndroid: true,
+    installedPackageNames: names,
+  );
+}, retry: _noRetry);
+
 @Riverpod(keepAlive: true)
 Future<VpnOptions> vpnOptions(Ref ref) async {
   final networkSetting = ref.watch(
@@ -361,68 +437,23 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
   );
   final vpnSetting = ref.watch(vpnSettingProvider);
   final developerBuild = ref.watch(isDeveloperBuildProvider);
-  final profileInfo = ref.watch(
-    currentProfileProvider.select(
-      (profile) =>
-          profile == null ? null : (id: profile.id, type: profile.type),
-    ),
-  );
   final routeAddress = ref.watch(vpnRouteAddressProvider.future);
   final modules = ref.watch(mitmModuleNetworkProvider.future);
   final tun = clashConfig.tun;
-  var accessControlProps = vpnSetting.accessControlProps;
-  if (system.isAndroid &&
-      profileInfo != null &&
-      profileInfo.type != ProfileType.custom) {
-    try {
-      final profilePath = await appPath.getProfilePath('${profileInfo.id}');
-      final rawSplitConfig = await loadAndroidProfileSplitTunnelingConfig(
-        profilePath,
-        isAndroid: true,
-      );
-      if (rawSplitConfig.isNotEmpty) {
-        var installedPackageNames = const <String>[];
-        if (shouldRequestInstalledPackageAccessForAndroidProfile(
-          rawSplitConfig,
-          isAndroid: true,
-        )) {
-          try {
-            final packages = await app?.getPackages() ?? const <Package>[];
-            installedPackageNames = [
-              for (final pkg in packages) pkg.packageName,
-            ];
-          } catch (error) {
-            commonPrint.log(
-              'Failed to load installed packages for split tunneling: $error',
-              logLevel: LogLevel.warning,
-            );
-          }
-        }
-        final normalizedSplitConfig =
-            await normalizeAndroidProfileAccessControlConfig(
-              rawSplitConfig,
-              isAndroid: true,
-              profilesPath: await appPath.profilesPath,
-              profileId: profileInfo.id,
-              installedPackageNames: installedPackageNames,
-            );
-        final overrideAccessControl =
-            resolveAndroidProfileAccessControlOverride(
-              normalizedSplitConfig,
-              isAndroid: true,
-              installedPackageNames: installedPackageNames,
-            );
-        if (overrideAccessControl != null) {
-          accessControlProps = overrideAccessControl;
-        }
-      }
-    } catch (error) {
-      commonPrint.log(
-        'Failed to apply profile-driven Android split tunneling: $error',
-        logLevel: LogLevel.warning,
-      );
-    }
-  }
+  final split = ref.watch(androidVpnModeProvider) && !developerBuild
+      ? await ref.watch(profileAccessProvider.future).catchError((
+          Object error,
+        ) {
+          // Keep the Core available for editing a broken profile. AndroidRun
+          // validates the rules again before starting the tunnel.
+          commonPrint.log(
+            'Cannot load profile app rules: $error',
+            logLevel: LogLevel.warning,
+          );
+          return null;
+        })
+      : null;
+  final accessControlProps = split ?? vpnSetting.accessControlProps;
   return hardenAndroidVpnOptions(
     VpnOptions(
       enable: vpnSetting.enable && !developerBuild,

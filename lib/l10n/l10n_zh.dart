@@ -464,6 +464,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cancelSelectAll => '取消全选';
 
   @override
+  String get profileAccessManaged => '当前配置管理应用访问权限。请在配置的 tun 部分修改规则。';
+
+  @override
+  String get profileAccessUnavailable => '无法应用配置规则。请检查应用列表权限和匹配的已安装应用。';
+
+  @override
   String get appAccessControl => '应用访问控制';
 
   @override

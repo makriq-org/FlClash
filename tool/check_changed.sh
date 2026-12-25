@@ -316,8 +316,8 @@ fi
 if [ "$changelog" -eq 1 ] && ! missing_tool make changelog-verify; then
   run_check changelog-verify make --no-print-directory changelog-verify
 fi
-if [ "$node_scripts" -eq 1 ] && ! missing_tool node 'node --test .github/scripts/'; then
-  run_check github-scripts node --test .github/scripts/
+if [ "$node_scripts" -eq 1 ] && ! missing_tool node 'node --test .github/scripts/*.test.js'; then
+  run_check github-scripts node --test .github/scripts/*.test.js
 fi
 if [ "$setup_hooks" -eq 1 ] && ! missing_tool dart 'setup_hooks analyze and test'; then
   run_check setup-hooks setup_hooks_check

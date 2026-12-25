@@ -993,6 +993,18 @@ abstract class AppLocalizations {
   /// **'Deselect all'**
   String get cancelSelectAll;
 
+  /// No description provided for @profileAccessManaged.
+  ///
+  /// In en, this message translates to:
+  /// **'The active profile controls app access. Edit the rules in its tun section.'**
+  String get profileAccessManaged;
+
+  /// No description provided for @profileAccessUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot apply profile rules. Check app list permission and matching installed apps.'**
+  String get profileAccessUnavailable;
+
   /// No description provided for @appAccessControl.
   ///
   /// In en, this message translates to:

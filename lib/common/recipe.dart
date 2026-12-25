@@ -111,16 +111,19 @@ final class Recipe {
     if (patch.isNotEmpty) 'patch': [for (final entry in patch) entry.toJson()],
   };
 
-  Recipe withPatch(List<PatchEntry> patch, {required bool hostEffects}) =>
-      Recipe(
-        source: source,
-        inbounds: inbounds,
-        system: system,
-        script: script,
-        providers: providers,
-        hostEffects: hostEffects,
-        patch: patch,
-      );
+  Recipe withPatch(
+    List<PatchEntry> patch, {
+    required bool hostEffects,
+    bool allowInbounds = true,
+  }) => Recipe(
+    source: source,
+    inbounds: allowInbounds && inbounds,
+    system: system,
+    script: script,
+    providers: providers,
+    hostEffects: hostEffects,
+    patch: patch,
+  );
 
   @override
   bool operator ==(Object other) =>

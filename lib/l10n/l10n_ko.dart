@@ -465,6 +465,13 @@ class AppLocalizationsKo extends AppLocalizations {
   String get cancelSelectAll => '모두 선택 해제';
 
   @override
+  String get profileAccessManaged => '활성 프로필의 tun 섹션에서 앱 접근 규칙을 변경하세요.';
+
+  @override
+  String get profileAccessUnavailable =>
+      '규칙을 적용할 수 없습니다. 앱 목록 권한과 일치하는 앱을 확인하세요.';
+
+  @override
   String get appAccessControl => '앱 접근 제어';
 
   @override

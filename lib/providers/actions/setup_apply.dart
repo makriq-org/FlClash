@@ -124,6 +124,16 @@ class SetupConfigApplier {
     );
   }
 
+  HostSettings _hostSettings() => hostSettingsOf(
+    hardenAndroidClashConfig(
+      _ref.read(patchClashConfigProvider),
+      isAndroid: system.isAndroid,
+      vpnEnabled: _ref.read(vpnSettingProvider).enable,
+    ),
+    credential: _ref.read(hostCredentialProvider),
+    developerBuild: _ref.read(isDeveloperBuildProvider),
+  );
+
   Future<bool> inputsApplied() async {
     final applied = switch (globalState.appliedConfig) {
       AppliedRunning(:final built) => built.inputs,
@@ -417,15 +427,7 @@ class SetupConfigApplier {
             ),
             _Unbuilt() => const TailscaleInbound(),
           };
-          host = hostSettingsOf(
-            hardenAndroidClashConfig(
-              _ref.read(patchClashConfigProvider),
-              isAndroid: system.isAndroid,
-              vpnEnabled: _ref.read(vpnSettingProvider).enable,
-            ),
-            credential: _ref.read(hostCredentialProvider),
-            developerBuild: _ref.read(isDeveloperBuildProvider),
-          );
+          host = _hostSettings();
           onceApplied = _appliedOf(
             build,
             inputs: inputs,
