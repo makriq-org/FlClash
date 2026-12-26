@@ -1,9 +1,17 @@
 name: fl_clash
-description: Независимый релиз FlClash от makriq с упором на защиту Android и улучшенное обновление приложения.
+description: A multi-platform proxy client based on the Concord core, simple and easy to use, open-source and ad-free.
 publish_to: 'none'
-version: 0.9.25+2026102901
+version: 1.0.0+2026122401
 environment:
-  sdk: '>=3.8.0 <4.0.0'
+  sdk: '>=3.10.0 <4.0.0'
+  flutter: '>=3.50.0'
+
+hooks:
+  user_defines:
+    setup:
+      build_assets: true
+    native:
+      build_assets: true
 
 dependencies:
   flutter:
@@ -11,80 +19,83 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   intl: any
-  path_provider: ^2.1.5
-  path: ^1.9.0
-  shared_preferences: ^2.5.3
-  window_manager: ^0.5.1
-  dynamic_color: ^1.8.1
-  proxy:
-    path: plugins/proxy
-  window_ext:
-    path: plugins/window_ext
-  launch_at_startup: ^0.5.1
-  json_annotation: ^4.9.0
-  file_picker: ^10.3.3
-  mobile_scanner: ^7.0.1
-  app_links: ^6.4.0
-  win32_registry: ^2.0.0
-  tray_manager:
-    path: plugins/tray_manager/packages/tray_manager
+  path_provider: ^2.1.6
+  path: ^1.9.1
+  shared_preferences: ^2.5.6
+  shared_preferences_platform_interface: ^2.4.2
+  json_annotation: ^4.12.0
+  file_picker: ^13.3.3
+  mobile_scanner: ^7.4.2
   collection: ^1.19.1
-  animations: ^2.1.1
-  package_info_plus: ^9.0.0
-  url_launcher: ^6.3.2
+  clock: ^1.1.3
+  package_info_plus: ^10.2.2
+  url_launcher: ^6.3.3
   freezed_annotation: ^3.1.0
-  image_picker: ^1.2.0
-  ffi: ^2.1.4
-  webdav_client: ^1.2.2
-  dio: ^5.8.0+1
-  win32: ^5.5.1
-  re_editor: ^0.8.0
-  re_highlight: ^0.0.3
-  archive: ^4.0.7
-  emoji_regex: ^0.0.5
-  hotkey_manager: ^0.2.3
-  uni_platform: ^0.1.3
-  device_info_plus: ^12.2.0
-  connectivity_plus: ^7.0.0
-  screen_retriever: ^0.2.0
-  defer_pointer: ^0.0.2
-  flutter_riverpod: ^3.0.0
-  riverpod_annotation: ^3.0.0
-  riverpod: ^3.0.0
-  material_color_utilities: ">=0.11.1 <0.14.0"
-  flutter_js: ^0.8.7
-  flutter_svg: ^2.1.0
-  flutter_cache_manager: ^3.4.1
-  crypto: ^3.0.3
-  yaml: ^3.1.3
-  yaml_writer: ^2.1.0
-  super_sliver_list: ^0.4.1
+  image_picker: ^1.2.4
+  ffi: ^2.2.0
 
-  drift: ^2.29.0
-  drift_flutter: ^0.2.7
-  fractional_indexing: ^1.0.0
+  dio: ^5.11.1
+  code_forge:
+    path: plugins/code_forge
+  re_highlight: ^0.0.3
+  archive: ^4.3.0
+  flutter_riverpod: ^3.4.3
+  riverpod_annotation: ^4.0.7
+  riverpod: ^3.4.3
+  flutter_svg: ^2.3.0
+  vector_graphics: ^1.3.2
+  circle_flags: ^7.0.0
+  path_parsing: ^1.1.0
+  flutter_cache_manager: ^3.4.5
+  crypto: ^3.0.7
+  yaml: ^3.1.4
+  drift: ^2.35.1
+  drift_flutter: ^0.3.1
+  native:
+    path: plugins/native
+  dynamic_color:
+    path: plugins/dynamic_color
+  prism_ui:
+    path: plugins/prism_ui
+  setup:
+    path: plugins/setup
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  integration_test:
+    sdk: flutter
+  analyzer: ^13.3.0
   flutter_lints: ^6.0.0
-  json_serializable: ^6.7.1
-  build_runner: ^2.7.1
-  args: ^2.4.2
-  freezed: ^3.2.0
-  riverpod_generator: ^3.0.0
-  riverpod_lint: ^3.0.0
+  json_serializable: ^6.14.1
+  build_runner: ^2.16.1
+  args: ^2.7.0
+  freezed: ^4.0.1
+  riverpod_generator: ^4.0.9
 
-  drift_dev: ^2.29.0
+  drift_dev: ^2.35.1
+  test: ^1.32.0
+  sqlite3: ^3.7.0
+  cross_file: ^0.3.5+5
+  mocktail: ^1.0.5
+  xml: ^7.0.1
 
 flutter:
-  uses-material-design: true
+  generate: true
+  shaders:
+    - shaders/flag_globe.frag
   assets:
     - assets/data/
     - assets/fonts/
     - assets/images/
     - assets/images/avatar/
-    - assets/images/empty/
-    - assets/images/icon/
+    - assets/images/services/
+    - concord/assets/ca-certificates.crt
+    - path: assets/images/tray/unix/
+      platforms: [ linux, macos ]
+    - path: assets/images/tray/macos/
+      platforms: [ macos ]
+    - path: assets/images/tray/windows/
+      platforms: [ windows ]
   fonts:
     - family: JetBrainsMono
       fonts:
@@ -92,11 +103,3 @@ flutter:
     - family: Twemoji
       fonts:
         - asset: assets/fonts/Twemoji.Mozilla.ttf
-    - family: Icons
-      fonts:
-        - asset: assets/fonts/Icons.ttf
-flutter_intl:
-  enabled: true
-  class_name: AppLocalizations
-  arb_dir: arb
-  output_dir: lib/l10n

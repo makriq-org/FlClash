@@ -1,208 +1,115 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/models/core.dart';
+import 'package:flutter/foundation.dart';
 
-import 'interface.dart';
+import 'api/channels/socket_channel.dart';
+import 'api/core_api.dart';
+import 'api/core_client.dart';
+import 'api/rpc_core_api.dart';
+import 'backend.dart';
+import 'desktop/helper_client.dart';
+import 'desktop/launcher.dart';
+import 'desktop/lifecycle.dart';
+import 'desktop/model.dart';
+import 'desktop/privilege.dart';
+import 'desktop/transport.dart';
+import 'error_message.dart';
 
-class CoreService extends CoreHandlerInterface {
+class CoreService extends CoreBackend {
   static CoreService? _instance;
 
-  final Completer<ServerSocket> _serverCompleter = Completer();
-
-  Completer<Socket> _socketCompleter = Completer();
-
-  Completer<bool> _shutdownCompleter = Completer();
-
-  final Map<String, Completer> _callbackCompleterMap = {};
-
-  Process? _process;
+  final DesktopCoreLifecycleController _lifecycle;
+  final CoreClient? _client;
+  @override
+  final CoreApi api;
+  Future<CoreLifecycleResult>? _closeOperation;
 
   factory CoreService() {
-    _instance ??= CoreService._internal();
-    return _instance!;
+    return _instance ??= CoreService._create();
   }
 
-  CoreService._internal() {
-    _initServer();
-  }
+  factory CoreService._create() {
+    final address = system.isWindows ? windowsPipeName : unixSocketPath;
+    final directLauncher = DirectCoreLauncher();
 
-  Future<void> handleResult(ActionResult result) async {
-    final completer = _callbackCompleterMap[result.id];
-    final data = await parasResult(result);
-    if (result.id?.isEmpty == true) {
-      coreEventManager.sendEvent(CoreEvent.fromJson(result.data));
-    }
-    if (completer?.isCompleted == true) {
-      return;
-    }
-    completer?.complete(data);
-  }
-
-  Future<void> _initServer() async {
-    final server = await retry(
-      task: () async {
-        try {
-          final address = !system.isWindows
-              ? InternetAddress(unixSocketPath, type: InternetAddressType.unix)
-              : InternetAddress(localhost, type: InternetAddressType.IPv4);
-          await _deleteSocketFile();
-          final server = await ServerSocket.bind(address, 0, shared: true);
-          server.listen((socket) async {
-            await _attachSocket(socket);
-          });
-          return server;
-        } catch (_) {
-          return null;
-        }
-      },
-      retryIf: (server) => server == null,
+    late final CoreClient client;
+    late final CoreService service;
+    final lifecycle = DesktopCoreLifecycle(
+      transport: IpcCoreTransport(address: address),
+      launcherResolver: HelperLauncherResolver(
+        hasHelper: system.hasHelperService && !developerBuild,
+        directLauncher: directLauncher,
+        helperLauncher: HelperLauncher(helperClient),
+        helperReady: () => helperClient.readiness(),
+        awaitHelper: waitForHelperService,
+      ),
+      greet: () => client.ready(),
+      helperDemand: () => service.helperDemand(),
+      verifyPeerPid: system.isWindows,
     );
-    if (server == null) {
-      exit(0);
-    }
-    _serverCompleter.complete(server);
-  }
-
-  Future<void> _attachSocket(Socket socket) async {
-    await _destroySocket();
-    _socketCompleter.complete(socket);
-    socket
-        .transform(uint8ListToListIntConverter)
-        .transform(utf8.decoder)
-        .transform(LineSplitter())
-        .listen((data) async {
-          final dataJson = await data.trim().commonToJSON<dynamic>();
-          handleResult(ActionResult.fromJson(dataJson));
-        })
-        .onDone(() {
-          _handleInvokeCrashEvent();
-          if (!_shutdownCompleter.isCompleted) {
-            _shutdownCompleter.complete(true);
-          }
-        });
-  }
-
-  void _handleInvokeCrashEvent() {
-    coreEventManager.sendEvent(
-      CoreEvent(type: CoreEventType.crash, data: 'socket done'),
+    client = CoreClient(
+      SocketFrameChannel(lifecycle.transport),
+      debug: kDebugMode,
+    );
+    return service = CoreService._(
+      lifecycle: lifecycle,
+      client: client,
+      api: RpcCoreApi(client),
     );
   }
 
-  Future<void> start() async {
-    if (_process != null) {
-      await shutdown(false);
-    }
-    final serverSocket = await _serverCompleter.future;
-    final arg = system.isWindows
-        ? '${serverSocket.port}'
-        : serverSocket.address.address;
-    if (system.isWindows && await system.checkIsAdmin()) {
-      final isSuccess = await request.startCoreByHelper(arg);
-      if (isSuccess) {
-        return;
-      }
-    }
-    _process = await Process.start(appPath.corePath, [arg]);
-    _process?.stdout.listen((_) {});
-    _process?.stderr.listen((e) {
-      final error = utf8.decode(e);
-      if (error.isNotEmpty) {
-        commonPrint.log(error, logLevel: LogLevel.warning);
-      }
-    });
-    await _socketCompleter.future;
-  }
+  @visibleForTesting
+  CoreService.forTesting({
+    required DesktopCoreLifecycleController lifecycle,
+    required CoreApi api,
+  }) : this._(lifecycle: lifecycle, client: null, api: api);
+
+  CoreService._({
+    required DesktopCoreLifecycleController lifecycle,
+    required CoreClient? client,
+    required this.api,
+  }) : _lifecycle = lifecycle,
+       _client = client;
 
   @override
-  destroy() async {
-    final server = await _serverCompleter.future;
-    await shutdown(false);
-    await server.close();
-    await _deleteSocketFile();
-    return true;
-  }
-
-  Future<void> sendMessage(String message) async {
-    final socket = await _socketCompleter.future;
-    socket.writeln(message);
-  }
-
-  Future<void> _deleteSocketFile() async {
-    if (!system.isWindows) {
-      final file = File(unixSocketPath);
-      await file.safeDelete();
-    }
-  }
-
-  Future<void> _destroySocket() async {
-    if (_socketCompleter.isCompleted) {
-      final socket = await _socketCompleter.future;
-      _socketCompleter = Completer();
-      await socket.close();
-    }
-  }
-
-  @override
-  shutdown(bool isUser) async {
-    if (!_socketCompleter.isCompleted && _process == null) {
-      return false;
-    }
-    _shutdownCompleter = Completer();
-    await _destroySocket();
-    _clearCompleter();
-    if (system.isWindows) {
-      await request.stopCoreByHelper();
-    }
-    _process?.kill();
-    _process = null;
-    if (isUser) {
-      return _shutdownCompleter.future;
-    } else {
-      return true;
-    }
-  }
-
-  void _clearCompleter() {
-    for (final completer in _callbackCompleterMap.values) {
-      completer.safeCompleter(null);
-    }
-  }
-
-  @override
-  Future<String> preload() async {
-    await _serverCompleter.future;
-    await start();
-    return '';
-  }
-
-  @override
-  Future<T?> invoke<T>({
-    required ActionMethod method,
-    dynamic data,
-    Duration? timeout,
-  }) async {
-    final id = '${method.name}#${utils.id}';
-    _callbackCompleterMap[id] = Completer<T?>();
-    sendMessage(json.encode(Action(id: id, method: method, data: data)));
-    return (_callbackCompleterMap[id] as Completer<T?>).future.withTimeout(
-      timeout: timeout,
-      onLast: () {
-        final completer = _callbackCompleterMap[id];
-        completer?.safeCompleter(null);
-        _callbackCompleterMap.remove(id);
-      },
-      tag: id,
-      onTimeout: () => null,
+  Stream<String> get crashes => _lifecycle.crashEvents.map((failure) {
+    commonPrint.log('Core session lost: $failure', logLevel: LogLevel.warning);
+    return coreSessionLostMessage(
+      failure.cause,
+      currentAppLocalizations,
+      code: failure.code,
     );
-  }
+  });
 
   @override
-  Completer get completer => _socketCompleter;
+  Future<CoreLifecycleResult> start() => _lifecycle.start();
+
+  @override
+  int get lifecycleRevision => _lifecycle.revision;
+
+  @override
+  DesktopCoreSession? get session => _lifecycle.session;
+
+  @override
+  bool get bindsSessions => true;
+
+  @override
+  Future<CoreLifecycleResult> restart() => _lifecycle.restart();
+
+  @override
+  Future<CoreLifecycleResult> close() {
+    return _closeOperation ??= _close();
+  }
+
+  Future<CoreLifecycleResult> _close() async {
+    try {
+      return await _lifecycle.close();
+    } finally {
+      await _client?.close();
+    }
+  }
 }
 
 final coreService = system.isDesktop ? CoreService() : null;

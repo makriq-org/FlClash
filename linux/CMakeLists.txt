@@ -7,7 +7,7 @@ project(runner LANGUAGES CXX)
 set(BINARY_NAME "FlClash")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
-set(APPLICATION_ID "com.makriq.flclash")
+set(APPLICATION_ID "com.follow.clash")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
@@ -53,6 +53,7 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 # System-level dependencies.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
+pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
 
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
@@ -106,11 +107,33 @@ foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
     COMPONENT Runtime)
 endforeach(bundled_library)
 
-# Core
-set(CLASH_DIR "../libclash/linux")
-install(PROGRAMS "${CLASH_DIR}/FlClashCore" DESTINATION "${BUILD_BUNDLE_DIR}"
-  COMPONENT Runtime)
-
+# The setup build hook publishes one set of Core artifacts during
+# flutter_assemble and names it in `current`; read it once and copy what that
+# set's manifest lists. string(JSON) needs CMake 3.19 where this runs.
+set(CORE_ARTIFACTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../libclash/${FLUTTER_TARGET_PLATFORM}")
+install(CODE "
+  if(CMAKE_VERSION VERSION_LESS 3.19)
+    message(FATAL_ERROR \"Installing the Core reads its manifest with string(JSON), which needs CMake 3.19 or later; this is CMake \${CMAKE_VERSION}\")
+  endif()
+  file(STRINGS \"${CORE_ARTIFACTS_DIR}/current\" core_set LIMIT_COUNT 1)
+  set(core_set_dir \"${CORE_ARTIFACTS_DIR}/\${core_set}\")
+  set(core_manifest_file \"\${core_set_dir}/manifest.json\")
+  if(NOT core_set OR NOT EXISTS \"\${core_manifest_file}\")
+    message(FATAL_ERROR \"No Core artifacts in ${CORE_ARTIFACTS_DIR}; the setup build hook did not publish them\")
+  endif()
+  file(READ \"\${core_manifest_file}\" core_manifest)
+  string(JSON core_count LENGTH \"\${core_manifest}\" files)
+  math(EXPR core_last \"\${core_count} - 1\")
+  set(core_set_files)
+  foreach(core_index RANGE \${core_last})
+    string(JSON core_name GET \"\${core_manifest}\" files \${core_index})
+    if(NOT EXISTS \"\${core_set_dir}/\${core_name}\")
+      message(FATAL_ERROR \"\${core_set_dir} lacks \${core_name}, which its manifest lists\")
+    endif()
+    list(APPEND core_set_files \"\${core_set_dir}/\${core_name}\")
+  endforeach()
+  file(INSTALL \${core_set_files} DESTINATION \"\${CMAKE_INSTALL_PREFIX}\" USE_SOURCE_PERMISSIONS)
+" COMPONENT Runtime)
 
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/linux/")

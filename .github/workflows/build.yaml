@@ -1,140 +1,294 @@
-name: android-релиз
+name: android-release
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
   IS_STABLE: ${{ !contains(github.ref, '-') }}
-  HAS_KEYSTORE: ${{ secrets.KEYSTORE != '' }}
+  BRANCH_CACHE: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  FLUTTER_VERSION: '3.50.3'
+  GO_VERSION: '1.27.3'
+  NDK_VERSION: r28c
+  CA_BUNDLE: cacert-2026-09-25.pem
+  CA_BUNDLE_SHA256: a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
-  build:
+  version:
+    name: Version
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
     steps:
-      - name: Получить код
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          submodules: recursive
+          sparse-checkout: |
+            pubspec.yaml
+            CHANGELOG.md
+            .github/scripts/
+            docs/releases/
+          sparse-checkout-cone-mode: false
 
-      - name: Проверить release notes
+      - name: Validate release notes
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: |
           python3 .github/scripts/validate_release_notes.py \
             --tag "${{ github.ref_name }}"
 
-      - name: Настроить подпись Android
-        if: env.HAS_KEYSTORE == 'true'
+      - name: Resolve version
+        id: tag
         env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE }}
-          KEY_ALIAS_VALUE: ${{ secrets.KEY_ALIAS }}
-          STORE_PASSWORD_VALUE: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD_VALUE: ${{ secrets.KEY_PASSWORD }}
+          TAG: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          echo "${KEYSTORE_B64}" | base64 --decode > android/app/keystore.jks
-          {
-            echo "keyAlias=${KEY_ALIAS_VALUE}"
-            echo "storePassword=${STORE_PASSWORD_VALUE}"
-            echo "keyPassword=${KEY_PASSWORD_VALUE}"
-          } >> android/local.properties
-
-      - name: Проверить подпись Android для стабильного релиза
-        if: env.IS_STABLE == 'true'
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE }}
-          KEY_ALIAS_VALUE: ${{ secrets.KEY_ALIAS }}
-          STORE_PASSWORD_VALUE: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD_VALUE: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          if [ -z "${KEYSTORE_B64}" ] || [ -z "${KEY_ALIAS_VALUE}" ] || [ -z "${STORE_PASSWORD_VALUE}" ] || [ -z "${KEY_PASSWORD_VALUE}" ]; then
-            echo "Стабильные Android-релизы должны быть подписаны релизными ключами форка." >&2
-            exit 1
+          committed_full="$(sed -n 's/^version: //p' pubspec.yaml)"
+          committed_name="${committed_full%%+*}"
+          committed_build="${committed_full##*+}"
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-pre\.[0-9]+(\+[0-9]+)?)?$ ]]; then
+              echo "::error::$TAG is neither vX.Y.Z nor vX.Y.Z-pre.N[+M]"
+              exit 1
+            fi
+            name="${BASH_REMATCH[1]}"
+          else
+            name="${committed_name%%-*}"
           fi
+          build="$(date -u +%Y%m%d%H)"
+          if ((build <= ${committed_build:-0})); then
+            build=$((committed_build + 1))
+          fi
+          echo "version=$name+$build" >> "$GITHUB_OUTPUT"
+          echo "Resolved build version: $name+$build"
 
-      - name: Настроить Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+  dart:
+    name: Dart checks and tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          go-version: '1.24.0'
-          cache-dependency-path: core/go.sum
+          submodules: true
 
-      - name: Кэшировать Go build cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
-          path: ~/.cache/go-build
-          key: ${{ runner.os }}-go-build-${{ hashFiles('core/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-build-
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: ${{ env.BRANCH_CACHE }}
 
-      - name: Настроить Java для Android/Gradle
-        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Check format
+        run: |
+          dart format --output=none --set-exit-if-changed \
+            lib/common/android_package_lists.dart \
+            lib/common/android_split_tunneling.dart \
+            lib/common/android_vpn_hardening.dart \
+            lib/common/common.dart \
+            lib/common/constant.dart \
+            lib/providers/http.dart \
+            lib/providers/state.dart \
+            lib/providers/state/system.dart \
+            lib/providers/actions/setup_apply.dart \
+            test/common/android_split_tunneling_test.dart \
+            test/common/android_vpn_hardening_test.dart
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Skip Core and native build hooks for unit tests
+        run: |
+          yq -i '.hooks.user_defines.setup.build_assets = false | .hooks.user_defines.native.build_assets = false' pubspec.yaml
+
+      - name: Run Android, profile and update regression tests
+        run: |
+          flutter test test/common/android_*_test.dart \
+            test/common/recipe_test.dart test/common/app_update_test.dart \
+            test/providers/android_vpn_test.dart test/views/android_profile_access_test.dart \
+            test/common/release_asset_test.dart test/providers/state_derived_test.dart \
+            test/l10n test/lint/dynamic_message_key_test.dart
+          flutter test test/providers/setup_action_test.dart --plain-name 'a general change the Core reports'
+
+  android-tests:
+    name: Android unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - &fetch-ca
+        name: Fetch CA certificates
+        shell: bash
+        run: |
+          bundle=concord/assets/ca-certificates.crt
+          curl -fsSL --retry 3 -o "$bundle" "https://curl.se/ca/$CA_BUNDLE"
+          echo "$CA_BUNDLE_SHA256  $bundle" | sha256sum -c -
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: ${{ env.BRANCH_CACHE }}
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Setup NDK
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          link-to-sdk: true
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
-      - name: Настроить Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - &setup-go
+        name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: ${{ env.BRANCH_CACHE }}
+          cache-dependency-path: concord/crates/tsnet/go/go.sum
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Run Android unit tests
+        working-directory: android
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          {
+            echo "flutter.sdk=$FLUTTER_ROOT"
+            echo "sdk.dir=$ANDROID_HOME"
+          } > local.properties
+          wrapper="$FLUTTER_ROOT/bin/cache/artifacts/gradle_wrapper"
+          test -d "$wrapper" || flutter precache
+          cp -R "$wrapper/." .
+          chmod +x gradlew
+          ./gradlew :common:testDebugUnitTest :service:testDebugUnitTest :app:testDebugUnitTest :core:testDebugUnitTest :observer:testDebugUnitTest \
+            -Ptarget-platform=android-arm64 \
+            -x :app:compileFlutterBuildDebug -x :app:copyFlutterAssetsDebug
+
+  build:
+    name: Build Android APKs
+    needs: [version, dart, android-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Apply resolved version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          sed "s/^version: .*/version: $VERSION/" pubspec.yaml > pubspec.yaml.tmp
+          mv pubspec.yaml.tmp pubspec.yaml
+
+      - name: Setup Android Signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
+          SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$SIGNING_KEY_ALIAS" ] || [ -z "$SIGNING_STORE_PASSWORD" ] || [ -z "$SIGNING_KEY_PASSWORD" ]; then
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::All tagged Android releases must be signed with fork release keys."
+              exit 1
+            fi
+            echo "Signing secrets not configured; falling back to debug signing."
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/app/keystore.jks
+          chmod 600 android/app/keystore.jks
+          {
+            printf 'keyAlias=%s\n' "$SIGNING_KEY_ALIAS"
+            printf 'storePassword=%s\n' "$SIGNING_STORE_PASSWORD"
+            printf 'keyPassword=%s\n' "$SIGNING_KEY_PASSWORD"
+          } >> android/local.properties
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.35.7
-          cache: true
-          cache-key: flutter-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: ${{ env.BRANCH_CACHE }}
 
-      - name: Определить Android NDK
-        run: |
-          latest_ndk="$(find "${ANDROID_HOME}/ndk" -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
-          if [ -z "${latest_ndk}" ]; then
-            echo "ANDROID_NDK не найден в ${ANDROID_HOME}/ndk" >&2
-            exit 1
-          fi
-          echo "ANDROID_NDK=${latest_ndk}" >> "${GITHUB_ENV}"
+      - name: Setup NDK
+        uses: nttld/setup-ndk@v1
+        id: build-ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: true
+          link-to-sdk: true
 
-      - name: Получить зависимости Flutter
+      - *setup-go
+
+      - name: Install dependencies
         run: |
           flutter --version
           flutter pub get
 
-      - name: Проверить Flutter analyze
-        run: flutter analyze lib test setup.dart
+      - *fetch-ca
 
-      - name: Запустить Android-регрессионные тесты
-        run: flutter test test/common
+      - name: Build Android packages
+        env:
+          ANDROID_NDK_HOME: ${{ steps.build-ndk.outputs.ndk-path }}
+        run: dart tool/package.dart android --env ${{ env.IS_STABLE == 'true' && 'stable' || 'pre' }} ${{ github.event_name == 'push' && format('--tag {0}', github.ref_name) || '' }} -v
 
-      - name: Собрать Android-артефакты
-        run: dart setup.dart android ${{ env.IS_STABLE == 'true' && '--env stable' || '' }}
-
-      - name: Загрузить Android-артефакты
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
         with:
           name: android-dist
           path: ./dist
           overwrite: true
 
   release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Получить код
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Скачать Android-артефакты
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v4
         with:
           name: android-dist
           path: ./dist
 
-      - name: Сформировать release notes
+      - name: Build release notes
         run: |
           python3 .github/scripts/build_release_notes.py \
             --tag "${{ github.ref_name }}" \
@@ -143,17 +297,29 @@ jobs:
             --output release.md \
             --summary-output release_summary.txt
 
-      - name: Сгенерировать sha256
+      - name: Provide Android ABI names for the v0.9.25 updater
+        working-directory: dist
         run: |
-          cd ./dist
-          find . -type f -not -name '*.sha256' -print0 | while IFS= read -r -d '' file; do
-            sha256sum "$file" > "${file}.sha256"
+          set -euo pipefail
+          sums=(FlClash-*-SHA256SUMS)
+          [[ ${#sums[@]} == 1 ]]
+          sha256sum --check "${sums[0]}"
+          for pair in arm64:arm64-v8a armv7:armeabi-v7a amd64:x86_64; do
+            apk=(FlClash-*-android-"${pair%:*}".apk)
+            [[ ${#apk[@]} == 1 ]]
+            legacy="${apk[0]%-android-*}-android-${pair#*:}.apk"
+            cp "${apk[0]}" "$legacy"
+            sha256sum "$legacy" | tee "$legacy.sha256" >> "${sums[0]}"
           done
 
-      - name: Опубликовать релиз
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
         with:
           name: FlClash ${{ github.ref_name }}
           prerelease: ${{ env.IS_STABLE != 'true' }}
-          files: ./dist/*
+          fail_on_unmatched_files: true
+          files: |
+            ./dist/*.apk
+            ./dist/*.apk.sha256
+            ./dist/*-SHA256SUMS
           body_path: ./release.md

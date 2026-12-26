@@ -1,46 +1,43 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
-import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/plugins/app.dart';
+import 'package:fl_clash/plugins/service.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart';
 
-class CoreController {
+/// The lifecycle of the Core and its [api], with the few operations that
+/// compose several calls or turn app models into API arguments.
+extension type CoreController._(CoreBackend _backend) implements CoreBackend {
   static CoreController? _instance;
-  late CoreHandlerInterface _interface;
-
-  CoreController._internal() {
-    if (system.isAndroid) {
-      _interface = coreLib!;
-    } else {
-      _interface = coreService!;
-    }
-  }
 
   factory CoreController() {
-    _instance ??= CoreController._internal();
-    return _instance!;
+    return _instance ??= CoreController._(
+      system.isAndroid ? coreLib! : coreService!,
+    );
   }
 
-  bool get isCompleted => _interface.completer.isCompleted;
+  @visibleForTesting
+  CoreController.scoped(this._backend);
 
-  Future<String> preload() {
-    return _interface.preload();
-  }
-
-  static Future<void> initGeo() async {
+  static Future<void> ensureHomeDir() async {
     final homePath = await appPath.homeDirPath;
     final homeDir = Directory(homePath);
     final isExists = await homeDir.exists();
     if (!isExists) {
       await homeDir.create(recursive: true);
     }
-    const geoFileNameList = [MMDB, GEOIP, GEOSITE, ASN];
+    await system.grantHomeDirAccess(homePath);
+  }
+
+  static Future<void> initGeo() async {
+    final homePath = await appPath.homeDirPath;
+    const geoFileNameList = [MMDB, GEOSITE];
     try {
       for (final geoFileName in geoFileNameList) {
         final geoFile = File(join(homePath, geoFileName));
@@ -48,229 +45,178 @@ class CoreController {
         if (isExists) {
           continue;
         }
-        final data = await rootBundle.load('assets/data/$geoFileName');
-        List<int> bytes = data.buffer.asUint8List();
+        final asset = 'assets/data/$geoFileName';
+        // rootBundle inflates the asset on the platform thread, which Android
+        // shares with the UI: the files stall frames for over 100 ms.
+        if (app case final app?) {
+          await app.extractAsset(asset, geoFile.path);
+          continue;
+        }
+        final data = await rootBundle.load(asset);
+        final List<int> bytes = data.buffer.asUint8List();
         await geoFile.writeAsBytes(bytes, flush: true);
       }
     } catch (e) {
-      exit(0);
+      commonPrint.log(
+        'Failed to initialize geo data: $e',
+        logLevel: LogLevel.error,
+      );
+      rethrow;
     }
   }
 
-  Future<bool> init(int version) async {
+  Service? get androidService => switch (_backend) {
+    final CoreLib lib => lib.androidService,
+    _ => null,
+  };
+
+  Future<void> init(int version) async {
+    await ensureHomeDir();
     await initGeo();
-    final homeDirPath = await appPath.homeDirPath;
-    return await _interface.init(
-      InitParams(homeDir: homeDirPath, version: version),
-    );
+    await api.init(home: await appPath.homeDirPath, sdkInt: version);
   }
 
-  Future<void> shutdown(bool isUser) async {
-    await _interface.shutdown(isUser);
-  }
-
-  FutureOr<bool> get isInit => _interface.isInit;
-
-  Future<String> validateConfig(String path) async {
-    final res = await _interface.validateConfig(path);
-    return res;
-  }
-
-  Future<String> validateConfigWithData(String data) async {
-    final path = await appPath.tempFilePath;
+  /// An age-encrypted config is rewritten in place into its plaintext, and a
+  /// share-link list into a config of its proxies.
+  Future<String?> validateProfile(
+    String path, [
+    String ageSecretKey = '',
+  ]) async {
     final file = File(path);
-    await file.safeWriteAsString(data);
-    final res = await _interface.validateConfig(path);
-    await File(path).safeDelete();
-    return res;
-  }
-
-  Future<String> updateConfig(UpdateParams updateParams) async {
-    return await _interface.updateConfig(updateParams);
-  }
-
-  Future<String> setupConfig({
-    required SetupParams params,
-    required SetupState setupState,
-    FutureOr<void> Function()? preloadInvoke,
-  }) async {
-    final res = await _interface.setupConfig(params);
-    if (preloadInvoke != null) {
-      await Future.sync(preloadInvoke);
+    if (await file.isAgeEncrypted) {
+      if (ageSecretKey.isEmpty) {
+        throw const AgeSecretKeyRequiredException();
+      }
+      final plain = await api.decryptConfig(path, ageSecretKey);
+      await file.safeWriteAsString(plain.text ?? '');
     }
-    return res;
-  }
-
-  Future<List<Group>> getProxiesGroups({
-    required ProxiesSortType sortType,
-    required DelayMap delayMap,
-    required Map<String, String> selectedMap,
-    required String defaultTestUrl,
-  }) async {
-    final proxiesData = await _interface.getProxies();
-    return toGroupsTask(
-      ComputeGroupsState(
-        proxiesData: proxiesData,
-        sortType: sortType,
-        delayMap: delayMap,
-        selectedMap: selectedMap,
-        defaultTestUrl: defaultTestUrl,
-      ),
-    );
-  }
-
-  FutureOr<String> changeProxy(ChangeProxyParams changeProxyParams) async {
-    return await _interface.changeProxy(changeProxyParams);
-  }
-
-  Future<List<TrackerInfo>> getConnections() async {
-    final res = await _interface.getConnections();
-    final connectionsData = json.decode(res) as Map;
-    final connectionsRaw = connectionsData['connections'] as List? ?? [];
-    return connectionsRaw.map((e) => TrackerInfo.fromJson(e)).toList();
-  }
-
-  void closeConnection(String id) {
-    _interface.closeConnection(id);
-  }
-
-  void closeConnections() {
-    _interface.closeConnections();
-  }
-
-  void resetConnections() {
-    _interface.resetConnections();
-  }
-
-  Future<List<ExternalProvider>> getExternalProviders() async {
-    final externalProvidersRawString = await _interface.getExternalProviders();
-    if (externalProvidersRawString.isEmpty) {
-      return [];
-    }
-    final externalProviders =
-        (await externalProvidersRawString.commonToJSON<List<dynamic>>())
-            .map((item) => ExternalProvider.fromJson(item))
-            .toList();
-    return externalProviders;
-  }
-
-  Future<ExternalProvider?> getExternalProvider(
-    String externalProviderName,
-  ) async {
-    final externalProvidersRawString = await _interface.getExternalProvider(
-      externalProviderName,
-    );
-    if (externalProvidersRawString.isEmpty) {
+    final issue = await validateConfig(path);
+    if (issue == null) {
       return null;
     }
-    return ExternalProvider.fromJson(json.decode(externalProvidersRawString));
-  }
-
-  Future<String> updateGeoData(UpdateGeoDataParams params) {
-    return _interface.updateGeoData(params);
-  }
-
-  Future<String> sideLoadExternalProvider({
-    required String providerName,
-    required String data,
-  }) {
-    return _interface.sideLoadExternalProvider(
-      providerName: providerName,
-      data: data,
-    );
-  }
-
-  Future<String> updateExternalProvider({required String providerName}) async {
-    return _interface.updateExternalProvider(providerName);
-  }
-
-  Future<bool> startListener() async {
-    return await _interface.startListener();
-  }
-
-  Future<bool> stopListener() async {
-    return await _interface.stopListener();
-  }
-
-  Future<Delay> getDelay(String url, String proxyName) async {
-    final data = await _interface.asyncTestDelay(url, proxyName);
-    return Delay.fromJson(json.decode(data));
-  }
-
-  Future<Map<String, dynamic>> getConfig(int id) async {
-    final profilePath = await appPath.getProfilePath(id.toString());
-    final res = await _interface.getConfig(profilePath);
-    if (res.isSuccess) {
-      final data = Map<String, dynamic>.from(res.data);
-      data['rules'] = data['rule'];
-      data.remove('rule');
-      return data;
-    } else {
-      throw res.message;
+    final List<Map<String, dynamic>> proxies;
+    try {
+      proxies = await api.convertSubscription(path);
+    } on Exception {
+      return issue;
     }
-  }
-
-  Future<Traffic> getTraffic(bool onlyStatisticsProxy) async {
-    final trafficString = await _interface.getTraffic(onlyStatisticsProxy);
-    if (trafficString.isEmpty) {
-      return Traffic();
+    if (proxies.isEmpty) {
+      return issue;
     }
-    return Traffic.fromJson(json.decode(trafficString));
+    await file.safeWriteAsString(await encodeYamlTask({'proxies': proxies}));
+    return validateConfig(path);
   }
 
-  Future<IpInfo?> getCountryCode(String ip) async {
-    final countryCode = await _interface.getCountryCode(ip);
-    if (countryCode.isEmpty) {
+  /// Only whether the Core reads it as a config: scripts and overrides run on
+  /// a saved profile before it applies, so whether it applies is the apply's.
+  Future<String?> validateConfig(String path) async {
+    try {
+      await api.previewProfile(Recipe(source: path), document: true);
       return null;
+    } on CoreMethodException catch (error) {
+      if (error.kind != 'rejected') rethrow;
+      return error.message;
     }
-    return IpInfo(ip: ip, countryCode: countryCode);
   }
 
-  Future<Traffic> getTotalTraffic(bool onlyStatisticsProxy) async {
-    final totalTrafficString = await _interface.getTotalTraffic(
-      onlyStatisticsProxy,
+  Future<Map<int, String>> validateProxies(List<Map<String, dynamic>> proxies) {
+    if (proxies.isEmpty) {
+      return Future.value(const {});
+    }
+    return api.validateProxies(proxies);
+  }
+
+  Future<Map<int, String>> validateFilters(List<String> filters) {
+    if (filters.isEmpty) {
+      return Future.value(const {});
+    }
+    return api.validateFilters(filters);
+  }
+
+  Future<List<String>> encodeShareLinks(List<Map<String, dynamic>> proxies) {
+    if (proxies.isEmpty) {
+      return Future.value(const []);
+    }
+    return api.encodeLinks(proxies);
+  }
+
+  Future<List<List<Map<String, dynamic>>>> decodeShareLinks(
+    List<String> lines,
+  ) {
+    if (lines.isEmpty) {
+      return Future.value(const []);
+    }
+    return api.decodeLinks(lines);
+  }
+
+  Future<String?> validateConfigWithData(List<int> data) async {
+    final path = await appPath.coreTempFilePath;
+    final file = File(path);
+    try {
+      await file.safeWriteAsBytes(data);
+      return await validateConfig(path);
+    } finally {
+      await file.safeDelete();
+    }
+  }
+
+  Future<List<ConfigWarning>> getConfigWarnings() async {
+    final warnings = await api.lastWarnings();
+    return warnings.map(warningOf).toList();
+  }
+
+  /// Throws what the apply threw. A preload that failed beside an apply that
+  /// took is returned with its result, so the caller settles the apply first.
+  Future<({ConfigApplyResult result, (Object, StackTrace)? preloadFailure})>
+  setupConfig({
+    required ApplyProfile profile,
+    required Map<String, String> selection,
+    required CoreOptions options,
+    required HostSettings host,
+    required TailscaleInbound tailscaleInbound,
+    Future<void> Function()? preloadInvoke,
+    int? generation,
+  }) async {
+    final apply = api.applyConfig(
+      profile: profile,
+      selection: selection,
+      options: coreOptionsArgOf(options),
+      host: host,
+      tailscaleInbound: tailscaleInbound.toJson(),
+      generation: generation,
     );
-    if (totalTrafficString.isEmpty) {
-      return Traffic();
+    try {
+      final (result, _) = await (
+        apply,
+        preloadInvoke?.call() ?? Future<void>.value(),
+      ).wait;
+      return (result: result, preloadFailure: null);
+    } on ParallelWaitError<Object?, (AsyncError?, AsyncError?)> catch (error) {
+      final (applyError, preloadError) = error.errors;
+      if (applyError == null) {
+        final (result, _) = error.values as (ConfigApplyResult?, void);
+        return (
+          result: result!,
+          preloadFailure: (preloadError!.error, preloadError.stackTrace),
+        );
+      }
+      if (preloadError != null) {
+        commonPrint.log(
+          'preload failed alongside config apply: ${compactError(preloadError.error)}',
+          logLevel: coreFailureLogLevel(preloadError.error),
+        );
+      }
+      Error.throwWithStackTrace(applyError.error, applyError.stackTrace);
     }
-    return Traffic.fromJson(json.decode(totalTrafficString));
   }
 
-  Future<int> getMemory() async {
-    final value = await _interface.getMemory();
-    if (value.isEmpty) {
-      return 0;
-    }
-    return int.parse(value);
-  }
+  Future<int> updateConfig(ConfigPatch patch, {int? generation}) =>
+      api.patchConfig(patch, generation: generation);
 
-  void resetTraffic() {
-    _interface.resetTraffic();
-  }
-
-  void startLog() {
-    _interface.startLog();
-  }
-
-  void stopLog() {
-    _interface.stopLog();
-  }
-
-  Future<void> requestGc() async {
-    await _interface.forceGc();
-  }
-
-  Future<void> destroy() async {
-    await _interface.destroy();
-  }
-
-  Future<void> crash() async {
-    await _interface.crash();
-  }
-
-  Future<String> deleteFile(String path) async {
-    return await _interface.deleteFile(path);
-  }
+  Future<ProfilePreview> previewProfile(
+    Recipe recipe, {
+    bool document = false,
+  }) => api.previewProfile(recipe, document: document);
 }
 
 final coreController = CoreController();

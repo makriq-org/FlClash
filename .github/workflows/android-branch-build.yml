@@ -1,10 +1,14 @@
-name: android-release-branch-build
+name: android-branch-build
 
 on:
   workflow_dispatch:
+  pull_request:
   push:
     branches:
+      - 'migrate/**'
       - 'release/**'
+      - 'feature/**'
+      - 'fix/**'
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
@@ -13,86 +17,200 @@ on:
 permissions:
   contents: read
 
+env:
+  FLUTTER_VERSION: '3.50.3'
+  GO_VERSION: '1.27.3'
+  NDK_VERSION: r28c
+  CA_BUNDLE: cacert-2026-09-25.pem
+  CA_BUNDLE_SHA256: a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  android:
+  dart:
+    name: Dart checks and tests
     runs-on: ubuntu-latest
     steps:
-      - name: Получить код
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Check format
+        run: |
+          dart format --output=none --set-exit-if-changed \
+            lib/common/android_package_lists.dart \
+            lib/common/android_split_tunneling.dart \
+            lib/common/android_vpn_hardening.dart \
+            lib/common/common.dart \
+            lib/common/constant.dart \
+            lib/providers/http.dart \
+            lib/providers/state.dart \
+            lib/providers/state/system.dart \
+            lib/providers/actions/setup_apply.dart \
+            test/common/android_split_tunneling_test.dart \
+            test/common/android_vpn_hardening_test.dart
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Skip Core and native build hooks for unit tests
+        run: |
+          yq -i '.hooks.user_defines.setup.build_assets = false | .hooks.user_defines.native.build_assets = false' pubspec.yaml
+
+      - name: Run Android, profile and update regression tests
+        run: |
+          flutter test test/common/android_*_test.dart \
+            test/common/recipe_test.dart test/common/app_update_test.dart \
+            test/providers/android_vpn_test.dart test/views/android_profile_access_test.dart \
+            test/common/release_asset_test.dart test/providers/state_derived_test.dart \
+            test/l10n test/lint/dynamic_message_key_test.dart
+          flutter test test/providers/setup_action_test.dart --plain-name 'a general change the Core reports'
+
+  android-tests:
+    name: Android unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Настроить подпись Android
-        if: env.KEYSTORE_B64 != ''
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE }}
-          KEY_ALIAS_VALUE: ${{ secrets.KEY_ALIAS }}
-          STORE_PASSWORD_VALUE: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD_VALUE: ${{ secrets.KEY_PASSWORD }}
+      - &fetch-ca
+        name: Fetch CA certificates
+        shell: bash
         run: |
-          echo "${KEYSTORE_B64}" | base64 --decode > android/app/keystore.jks
-          echo "keyAlias=${KEY_ALIAS_VALUE}" >> android/local.properties
-          echo "storePassword=${STORE_PASSWORD_VALUE}" >> android/local.properties
-          echo "keyPassword=${KEY_PASSWORD_VALUE}" >> android/local.properties
+          bundle=concord/assets/ca-certificates.crt
+          curl -fsSL --retry 3 -o "$bundle" "https://curl.se/ca/$CA_BUNDLE"
+          echo "$CA_BUNDLE_SHA256  $bundle" | sha256sum -c -
 
-      - name: Настроить Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
-          go-version: '1.24.0'
-          cache-dependency-path: |
-            core/go.sum
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
 
-      - name: Кэшировать Go build cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Setup NDK
+        uses: nttld/setup-ndk@v1
+        id: ndk
         with:
-          path: ~/.cache/go-build
-          key: ${{ runner.os }}-go-build-${{ hashFiles('core/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-build-
+          ndk-version: ${{ env.NDK_VERSION }}
+          link-to-sdk: true
 
-      - name: Настроить Java для Android/Gradle
-        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
-      - name: Настроить Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+      - &setup-go
+        name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: concord/crates/tsnet/go/go.sum
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Run Android unit tests
+        working-directory: android
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          {
+            echo "flutter.sdk=$FLUTTER_ROOT"
+            echo "sdk.dir=$ANDROID_HOME"
+          } > local.properties
+          wrapper="$FLUTTER_ROOT/bin/cache/artifacts/gradle_wrapper"
+          test -d "$wrapper" || flutter precache
+          cp -R "$wrapper/." .
+          chmod +x gradlew
+          ./gradlew :common:testDebugUnitTest :service:testDebugUnitTest :app:testDebugUnitTest :core:testDebugUnitTest :observer:testDebugUnitTest \
+            -Ptarget-platform=android-arm64 \
+            -x :app:compileFlutterBuildDebug -x :app:copyFlutterAssetsDebug
+
+  build:
+    if: github.event_name != 'pull_request'
+    name: Build Android APKs
+    needs: [dart, android-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Android Signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
+          SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$SIGNING_KEY_ALIAS" ] || [ -z "$SIGNING_STORE_PASSWORD" ] || [ -z "$SIGNING_KEY_PASSWORD" ]; then
+            echo "Signing secrets not configured; falling back to debug signing."
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/app/keystore.jks
+          chmod 600 android/app/keystore.jks
+          {
+            printf 'keyAlias=%s\n' "$SIGNING_KEY_ALIAS"
+            printf 'storePassword=%s\n' "$SIGNING_STORE_PASSWORD"
+            printf 'keyPassword=%s\n' "$SIGNING_KEY_PASSWORD"
+          } >> android/local.properties
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.35.7
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
-      - name: Определить Android NDK
-        run: |
-          latest_ndk="$(find "${ANDROID_HOME}/ndk" -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
-          if [ -z "${latest_ndk}" ]; then
-            echo "ANDROID_NDK не найден в ${ANDROID_HOME}/ndk" >&2
-            exit 1
-          fi
-          echo "ANDROID_NDK=${latest_ndk}" >> "${GITHUB_ENV}"
+      - name: Setup NDK
+        uses: nttld/setup-ndk@v1
+        id: build-ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: true
+          link-to-sdk: true
 
-      - name: Получить зависимости Flutter
+      - *setup-go
+
+      - name: Install dependencies
         run: |
           flutter --version
           flutter pub get
 
-      - name: Проверить Flutter analyze
-        run: flutter analyze lib test setup.dart
+      - *fetch-ca
 
-      - name: Запустить Android-регрессионные тесты
-        run: flutter test test/common
+      - name: Build Android packages
+        env:
+          ANDROID_NDK_HOME: ${{ steps.build-ndk.outputs.ndk-path }}
+        run: dart tool/package.dart android --env pre -v
 
-      - name: Собрать Android-артефакты
-        run: dart setup.dart android
-
-      - name: Загрузить Android-артефакты
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
         with:
           name: android-dist
           path: ./dist
