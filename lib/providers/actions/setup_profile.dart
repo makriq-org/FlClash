@@ -63,11 +63,15 @@ class SetupProfileBuilder {
                 _ref.read(profileProvider(profileId))?.scriptId,
           )
         : Recipe(source: await _writeSource(setupState));
+    final androidVpnMode = _ref.read(androidVpnModeProvider);
     return source.withPatch(
       recipePatchOf(
         PatchInputs(
           patchConfig: inputs.patchConfig,
-          overrides: setupState.overrides,
+          overrides: hardenAndroidProfileOverrides(
+            setupState.overrides,
+            enabled: androidVpnMode,
+          ),
           bypassPrivateRoute: inputs.bypassPrivateRoute,
           appendSystemDns: inputs.appendSystemDns,
           addedRules: setupState.addedRules,
@@ -80,7 +84,7 @@ class SetupProfileBuilder {
           ),
         ),
       ),
-      allowInbounds: !_ref.read(androidVpnModeProvider),
+      allowInbounds: !androidVpnMode,
       hostEffects: !_ref.read(isDeveloperBuildProvider),
     );
   }

@@ -1,9 +1,13 @@
 import 'dart:io';
 
 import 'package:fl_clash/common/path.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/actions/setup_profile.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/state.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:riverpod/riverpod.dart';
 
 import '../helpers/app_paths.dart';
@@ -67,4 +71,79 @@ void main() {
       'org.second',
     ]);
   });
+
+  test(
+    'Android VPN recipe closes dns.listen and source inbounds only when active',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('profile-dns-');
+      addTearDown(() => temp.delete(recursive: true));
+      await useAppPaths(temp);
+      globalState.packageInfo = PackageInfo(
+        appName: 'FlClash',
+        packageName: 'com.follow.clash',
+        version: '1.0.0',
+        buildNumber: '1',
+      );
+      final profile = Profile.normal(label: 'dns').copyWith(id: 67891);
+      final setupState = SetupState(
+        profileId: profile.id,
+        profileLastUpdateDate: null,
+        profileType: ProfileType.file,
+        rules: const [],
+        addedRules: const [],
+        proxyGroups: const [],
+        script: null,
+        overrides: const ProfileOverrides(
+          dns: Dns(listen: '0.0.0.0:1053', listenRoutingMark: 7),
+        ),
+      );
+      const inputs = ConfigInputs(
+        patchConfig: PatchClashConfig(),
+        appendSystemDns: false,
+        bypassPrivateRoute: false,
+        authentication: defaultAuthenticationProps,
+        tailscale: defaultTailscale,
+      );
+      final builderProvider = Provider(
+        (ref) => SetupProfileBuilder(() => ref, () => coreMocks().controller),
+      );
+
+      final hardened = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(() => TestProfiles([profile])),
+          androidVpnModeProvider.overrideWithValue(true),
+          isDeveloperBuildProvider.overrideWithValue(false),
+        ],
+      );
+      addTearDown(hardened.dispose);
+      final hardenedRecipe = await hardened
+          .read(builderProvider)
+          .recipeOf(setupState: setupState, inputs: inputs);
+      expect(hardenedRecipe.inbounds, isFalse);
+      expect(
+        hardenedRecipe.patch.map((entry) => entry.toJson()),
+        containsAll([
+          {'op': 'replace', 'path': '/dns/listen', 'value': ''},
+          {'op': 'replace', 'path': '/dns/listen-routing-mark', 'value': 0},
+        ]),
+      );
+
+      final plain = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(() => TestProfiles([profile])),
+          androidVpnModeProvider.overrideWithValue(false),
+          isDeveloperBuildProvider.overrideWithValue(false),
+        ],
+      );
+      addTearDown(plain.dispose);
+      final plainRecipe = await plain
+          .read(builderProvider)
+          .recipeOf(setupState: setupState, inputs: inputs);
+      expect(plainRecipe.inbounds, isTrue);
+      expect(
+        plainRecipe.patch.any((entry) => entry.path.join('/') == 'dns/listen'),
+        isFalse,
+      );
+    },
+  );
 }

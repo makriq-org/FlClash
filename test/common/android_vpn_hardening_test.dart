@@ -71,6 +71,59 @@ void main() {
     });
   });
 
+  group('hardenAndroidProfileOverrides', () {
+    test('clears dns.listen and listen-routing-mark on Android VPN', () {
+      const overrides = ProfileOverrides(
+        dns: Dns(
+          listen: '0.0.0.0:1053',
+          listenRoutingMark: 42,
+          ipv6: true,
+          nameserver: ['1.1.1.1'],
+        ),
+        dnsOverrideKeys: {DnsOverrideKey.ipv6},
+      );
+
+      final hardened = hardenAndroidProfileOverrides(overrides, enabled: true);
+
+      expect(hardened.dns.listen, isEmpty);
+      expect(hardened.dns.listenRoutingMark, 0);
+      expect(hardened.dns.ipv6, isTrue);
+      expect(hardened.dnsOverrideKeys, {
+        DnsOverrideKey.ipv6,
+        DnsOverrideKey.listen,
+        DnsOverrideKey.listenRoutingMark,
+      });
+
+      final patch = recipePatchOf(
+        PatchInputs(
+          patchConfig: const PatchClashConfig(),
+          overrides: hardened,
+          appendSystemDns: false,
+          defaultUA: 'FlClash-Test',
+        ),
+      );
+      expect(
+        patch.map((entry) => entry.toJson()),
+        containsAll([
+          {'op': 'replace', 'path': '/dns/listen', 'value': ''},
+          {'op': 'replace', 'path': '/dns/listen-routing-mark', 'value': 0},
+        ]),
+      );
+    });
+
+    test('leaves overrides unchanged outside Android VPN mode', () {
+      const overrides = ProfileOverrides(
+        dns: Dns(listen: '0.0.0.0:1053', listenRoutingMark: 42),
+        dnsOverrideKeys: {DnsOverrideKey.listen},
+      );
+
+      expect(
+        hardenAndroidProfileOverrides(overrides, enabled: false),
+        overrides,
+      );
+    });
+  });
+
   group('hardenAndroidVpnOptions', () {
     test('disables bypass, system proxy, and local port on Android VPN', () {
       const options = VpnOptions(
