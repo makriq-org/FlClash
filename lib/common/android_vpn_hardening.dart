@@ -31,6 +31,23 @@ PatchClashConfig hardenAndroidClashConfig(
   );
 }
 
+ProfileOverrides hardenAndroidProfileOverrides(
+  ProfileOverrides overrides, {
+  required bool enabled,
+}) {
+  if (!enabled) {
+    return overrides;
+  }
+  return overrides.copyWith(
+    dns: overrides.dns.copyWith(listen: '', listenRoutingMark: 0),
+    dnsOverrideKeys: {
+      ...overrides.dnsOverrideKeys,
+      DnsOverrideKey.listen,
+      DnsOverrideKey.listenRoutingMark,
+    },
+  );
+}
+
 VpnOptions hardenAndroidVpnOptions(
   VpnOptions options, {
   required bool isAndroid,

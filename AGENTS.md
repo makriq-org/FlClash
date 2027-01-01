@@ -13,7 +13,7 @@ Android-only fork of [FlClash](https://github.com/chen08209/FlClash) (`makriq-or
 ## Fork-Specific Behavior
 
 1. **Android VPN hardening** ([lib/common/android_vpn_hardening.dart](lib/common/android_vpn_hardening.dart)):
-   - In Android VPN mode, forces `port`, `socks-port`, `mixed-port`, `redir-port`, `tproxy-port` to `0`, `allow-lan: false`, `external-controller: close`, `secret: ''`.
+   - In Android VPN mode, forces `port`, `socks-port`, `mixed-port`, `redir-port`, `tproxy-port` to `0`, `allow-lan: false`, `external-controller: close`, `secret: ''`, and clears `dns.listen` / `dns.listen-routing-mark`.
    - Forces `VpnOptions.allowBypass = false`, `systemProxy = false`, `bypassDomain = []`, `port = 0`.
    - Stops routing the app's own HTTP requests through `localhost:$mixedPort` ([lib/providers/http.dart](lib/providers/http.dart)).
    - Wired in [lib/providers/state/system.dart](lib/providers/state/system.dart) (`updateParams`, `sharedState`, `vpnOptions`) and [lib/providers/actions/setup_apply.dart](lib/providers/actions/setup_apply.dart).
